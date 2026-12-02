@@ -1,34 +1,25 @@
 import { useEffect, useState } from 'react'
-import { pages, panels, type Page } from './demo'
+import { DateFilter, InventoryPanel, OverviewPanel, SalesPanel } from './analytics'
+import type { DateRange } from './api'
 import { checkHealth } from './health'
+
+const pages = [
+  ['overview', 'Overview', 'Track historical sales, orders, and top products.'],
+  ['sales', 'Sales analytics', 'Compare revenue and units sold by day and month.'],
+  ['forecast', 'Demand forecasting', 'Review future demand after a forecasting model is trained.'],
+  ['inventory', 'Inventory analysis', 'Review product sales velocity and historical demand.'],
+  ['models', 'Model evaluation', 'Compare forecast performance on held-out time periods.'],
+] as const
+
+type Page = (typeof pages)[number][0]
 
 function currentPage(): Page {
   return pages.find(([id]) => location.hash === '#' + id)?.[0] ?? 'overview'
 }
 
-function WeeklyChart({ title, labels, values }: { title: string; labels: string[]; values: number[] }) {
-  const ceiling = Math.ceil(Math.max(...values) / 100) * 100
-  return (
-    <section className="panel">
-      <h2>{title}</h2>
-      <ul className="chart">
-        {values.map((value, index) => (
-          <li key={labels[index]}>
-            <div className="track">
-              <div className="bar" style={{ height: (value / ceiling * 100) + '%' }}>
-                <span>{value}</span>
-              </div>
-            </div>
-            <div className="axis-label">{labels[index]}</div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
 export function App() {
   const [page, setPage] = useState(currentPage)
+  const [range, setRange] = useState<DateRange>({ start_date: '', end_date: '' })
   const [health, setHealth] = useState<'Checking API' | 'API online' | 'API unavailable'>('Checking API')
 
   useEffect(() => {
@@ -40,13 +31,13 @@ export function App() {
   useEffect(() => {
     const controller = new AbortController()
     checkHealth(controller.signal).then(
-      () => setHealth('API online'),
+      () => { if (!controller.signal.aborted) setHealth('API online') },
       () => { if (!controller.signal.aborted) setHealth('API unavailable') },
     )
     return () => controller.abort()
   }, [])
 
-  const panel = panels[page]
+  const section = pages.find(([id]) => id === page)
   return (
     <div className="layout">
       <aside>
@@ -59,36 +50,13 @@ export function App() {
         <div className="connection" role="status" data-online={health === 'API online'}>{health}</div>
       </aside>
       <main>
-        <header>
-          <div>
-            <h1>{pages.find(([id]) => id === page)?.[1]}</h1>
-            <p>{panel.description}</p>
-          </div>
-          {page !== 'models' && <span className="demo">Demo data</span>}
-        </header>
-        {panel.metrics.length > 0 && (
-          <dl className="metrics">{panel.metrics.map(([label, value]) => (
-            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
-          ))}</dl>
-        )}
-        {panel.empty && <p className="panel empty">{panel.empty}</p>}
-        {panel.chart && <WeeklyChart {...panel.chart} />}
-        {panel.table && (
-          <section className="panel">
-            <h2>{panel.table.title}</h2>
-            <div className="table-wrap">
-              <table aria-label={panel.table.title}>
-                <thead><tr>{panel.table.headers.map((heading) => <th scope="col" key={heading}>{heading}</th>)}</tr></thead>
-                <tbody>{panel.table.rows.map(([product, units, point, status]) => (
-                  <tr key={product}>
-                    <th scope="row">{product}</th><td>{units}</td><td>{point}</td>
-                    <td><span className="stock-status" data-status={status}>{status}</span></td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
-          </section>
-        )}
+        <header><div><h1>{section?.[1]}</h1><p>{section?.[2]}</p></div></header>
+        {(page === 'overview' || page === 'sales' || page === 'inventory') && <DateFilter range={range} change={setRange} />}
+        {page === 'overview' && <OverviewPanel range={range} />}
+        {page === 'sales' && <SalesPanel range={range} />}
+        {page === 'inventory' && <InventoryPanel key={range.start_date + '/' + range.end_date} range={range} />}
+        {page === 'forecast' && <p className="panel empty">No demand forecast is available yet.</p>}
+        {page === 'models' && <p className="panel empty">No evaluation runs yet. Metrics will appear after models are evaluated.</p>}
       </main>
     </div>
   )
