@@ -37,6 +37,8 @@ function mockApi(mode: 'filled' | 'empty' | 'unavailable' = 'filled') {
     const url = new URL(path, 'http://localhost')
     if (url.pathname === '/api/health') return Response.json({ status: 'ok', service: 'rippleops' })
     if (mode === 'unavailable') return new Response(null, { status: 503 })
+    if (url.pathname === '/api/forecast/models') return Response.json([])
+    if (url.pathname === '/api/forecast/metrics') return Response.json({ run: null, overall: [], windows: [], products: [] })
     if (url.pathname === '/api/analytics/overview') return Response.json(overview)
     if (url.pathname === '/api/analytics/products') {
       return Response.json(mode === 'empty' ? { ...products, items: [], total: 0 } : products)
@@ -59,6 +61,32 @@ async function render(page = 'overview') {
   history.replaceState(null, '', '#' + page)
   await act(async () => root.render(<App />))
 }
+
+it('renders historical, validation and future forecast values from the API', async () => {
+  const run = { id: 1, model: 'Naive', status: 'completed', finished_at: '2026-12-03',
+    details: { horizon: 28, training_end: '2011-12-09' } }
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/health') return Response.json({ status: 'ok', service: 'rippleops' })
+    if (path === '/api/forecast/results') {
+      return Response.json({ run, products: [{ product_id: 'A', description: 'Paper' }] })
+    }
+    if (path === '/api/forecast/products/A?run_id=1') {
+      return Response.json({ run,
+        history: [{ date: '2011-12-08', y: 17, predicted: null }],
+        validation: [{ date: '2011-12-09', y: 25, predicted: 20 }],
+        future: [{ date: '2011-12-10', y: null, predicted: 23 }],
+      })
+    }
+    throw new Error('Unexpected request ' + path)
+  }))
+  await render('forecast')
+  expect(host.textContent).toContain('Naive')
+  expect(host.textContent).toContain('Paper')
+  expect(host.textContent).toContain('Backtest actual versus predicted demand')
+  expect(host.textContent).toContain('28-day forecast')
+  expect(host.textContent).toContain('2011-12-10')
+  expect(host.textContent).toContain('23')
+})
 
 describe('analytics dashboard', () => {
   it('shows loading while analytics requests are pending', async () => {
@@ -121,6 +149,23 @@ describe('analytics dashboard', () => {
     const request = mockApi()
     await render('models')
     expect(host.textContent).toContain('No evaluation runs yet.')
-    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls.every(([path]) => !path.startsWith('/api/analytics'))).toBe(true)
   })
+})
+
+it('renders measured model metrics and the selected model', async () => {
+  const run = { id: 1, status: 'completed', model: 'Naive', details: { horizon: 28 } }
+  const metric = { model: 'Naive', mae: 2, rmse: 3, wape: 0.2, bias: -1, mase: 0.9,
+    products: 100, predictions: 8400, training_seconds: 1.25 }
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path.startsWith('/api/forecast/models')) return Response.json([run])
+    if (path.startsWith('/api/forecast/metrics')) return Response.json({
+      run, overall: [metric], windows: [{ ...metric, cutoff: '2011-11-11' }], products: [],
+    })
+    return Response.json({ status: 'ok', service: 'rippleops' })
+  }))
+  await render('models')
+  expect(host.textContent).toContain('Best-performing model Naive')
+  expect(host.querySelector('[aria-label="Model comparison"]')?.textContent).toContain('20.00%')
+  expect(host.querySelector('[aria-label="Evaluation windows"]')?.textContent).toContain('2011-11-11')
 })

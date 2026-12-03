@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { DateFilter, InventoryPanel, OverviewPanel, SalesPanel } from './analytics'
 import type { DateRange } from './api'
 import { checkHealth } from './health'
+import { EvaluationPanel, ForecastPanel } from './forecast'
 
 const pages = [
   ['overview', 'Overview', 'Track historical sales, orders, and top products.'],
@@ -55,8 +56,8 @@ export function App() {
         {page === 'overview' && <OverviewPanel range={range} />}
         {page === 'sales' && <SalesPanel range={range} />}
         {page === 'inventory' && <InventoryPanel key={range.start_date + '/' + range.end_date} range={range} />}
-        {page === 'forecast' && <p className="panel empty">No demand forecast is available yet.</p>}
-        {page === 'models' && <p className="panel empty">No evaluation runs yet. Metrics will appear after models are evaluated.</p>}
+        {page === 'forecast' && <ForecastPanel />}
+        {page === 'models' && <EvaluationPanel />}
       </main>
     </div>
   )

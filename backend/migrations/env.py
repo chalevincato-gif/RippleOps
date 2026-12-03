@@ -4,6 +4,7 @@ from sqlalchemy.engine import make_url
 from rippleops.config import get_settings
 from rippleops.db import Base, get_engine
 from rippleops import models  # noqa: F401
+from rippleops import forecast_models  # noqa: F401
 
 
 if context.is_offline_mode():

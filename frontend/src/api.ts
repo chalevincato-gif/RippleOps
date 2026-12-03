@@ -56,6 +56,10 @@ export function analyticsUrl(endpoint: 'overview' | 'sales' | 'products', params
 export async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal })
   if (!response.ok) {
+    if (url.startsWith('/api/forecast/')) {
+      const payload = await response.json().catch(() => null)
+      throw new Error(typeof payload?.detail === 'string' ? payload.detail : `Forecast request failed (HTTP ${response.status}).`)
+    }
     if (response.status === 503) {
       throw new Error('Sales data is temporarily unavailable. Check the database connection and migration status.')
     }

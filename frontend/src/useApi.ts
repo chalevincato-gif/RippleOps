@@ -3,7 +3,7 @@ import { getJson } from './api'
 
 export type ApiState<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: T }
 
-export function useApi<T>(url: string): ApiState<T> {
+export function useApi<T>(url: string, refresh = 0): ApiState<T> {
   const [result, setResult] = useState<{ url: string; state: ApiState<T> }>()
   useEffect(() => {
     const controller = new AbortController()
@@ -18,6 +18,6 @@ export function useApi<T>(url: string): ApiState<T> {
       },
     )
     return () => controller.abort()
-  }, [url])
+  }, [url, refresh])
   return result?.url === url ? result.state : { status: 'loading' }
 }

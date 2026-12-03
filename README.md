@@ -1,6 +1,6 @@
 # RippleOps
 
-Operational analytics for small businesses. The dashboard reports sales and product demand from UCI Online Retail II. Stock levels, forecasts, and model evaluation are pending source data or trained models.
+Operational analytics and demand forecasting for small businesses. The dashboard reports sales and forecasts from UCI Online Retail II. Stock levels require a separate inventory source.
 
 ## Local setup
 
@@ -42,9 +42,24 @@ The [OpenAPI explorer](http://localhost:8000/docs) lists request parameters and 
 
 ## Checks
 
+Install `backend/requirements-forecast.txt` in the existing virtual environment to run the full backend suite.
+
 ```powershell
 & '.\.venv\Scripts\python.exe' -m pytest
 npm.cmd --prefix frontend test
 npm.cmd --prefix frontend exec -- tsc --noEmit -p frontend/tsconfig.json
 npm.cmd --prefix frontend run build
 ```
+
+## Demand forecasting
+
+With PostgreSQL configured and the workbook imported, install the forecasting dependencies and train from the repository root.
+
+```powershell
+& '.\.venv\Scripts\python.exe' -m pip install -r backend/requirements-forecast.txt
+& '.\.venv\Scripts\python.exe' -m alembic upgrade head
+$env:PYTHONPATH = 'backend'
+& '.\.venv\Scripts\python.exe' -m rippleops.train_forecast --limit 100 --windows 3
+```
+
+The dashboard's Model evaluation page can also start a training job. Review the resulting comparison and selected model, then choose a product on the Demand forecasting page. [Model methodology and API](docs/MODEL_METHODOLOGY.md) and [forecast evaluation](docs/FORECAST_EVALUATION.md)
