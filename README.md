@@ -1,10 +1,18 @@
-﻿# RippleOps
+# RippleOps
 
 RippleOps is a retail analytics and ML engineering portfolio project. It turns the public UCI Online Retail II workbook into a sales dashboard, a reproducible forecasting benchmark, and an interactive replenishment simulator.
 
 - Explore historical sales, returns, and product demand across 1,067,371 imported transactions.
 - Compare 11 candidate forecasts by product, horizon, segment, and evaluation window. Inspect actuals, forecasts, and prediction intervals separately.
 - Simulate lead-time demand, safety stock, purchasing constraints, and stockout or excess-stock scenarios.
+
+## Screenshots
+
+The local read-only demo uses historical UCI sales and saved benchmark forecasts.
+
+![RippleOps Overview showing historical sales totals, monthly trend, and top products](docs/screenshots/overview.webp)
+
+[Demand forecast and prediction intervals](docs/screenshots/forecast.webp) ? [Model evaluation](docs/screenshots/evaluation.webp) ? [Synthetic inventory simulation](docs/screenshots/inventory.webp)
 
 ## Architecture
 
@@ -70,7 +78,9 @@ Daily values and seven-day sums evaluate different targets. The daily errors rem
 
 ## Demo walkthrough and screenshots
 
-Open Overview for the historical dataset, Demand forecasting to compare models and see future values, Model evaluation for held-out errors, and Inventory analysis to vary synthetic assumptions. The demo guide has a page-by-page walkthrough and screenshot capture instructions. [Demo and screenshot guide](docs/DEMO_GUIDE.md)
+Open Overview for the historical dataset, Demand forecasting to compare models and see future values, Model evaluation for held-out errors, and Inventory analysis to vary synthetic assumptions. [2?3 minute demo and screenshot checklist](docs/DEMO_SCRIPT.md) ? [Demo setup](docs/DEMO_GUIDE.md)
+
+[Portfolio case study](docs/PORTFOLIO_CASE_STUDY.md) ? [Interview preparation](docs/INTERVIEW_PREPARATION.md) ? [Release notes](docs/RELEASE_NOTES.md)
 
 ## Dataset and limitations
 

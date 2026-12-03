@@ -29,7 +29,7 @@ header p { margin-top: 7px; color: var(--muted); }
 .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px; margin: 0 0 16px; }
 .metrics div, .panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
 .metrics dt { color: var(--muted); font-size: 14px; }
-.metrics dd { margin: 6px 0 0; font-size: 28px; font-weight: 700; }
+.metrics dd { margin: 6px 0 0; font-size: clamp(18px, 1.45vw, 24px); font-weight: 700; }
 .panel { margin-bottom: 16px; }
 .panel h2 { font-size: 17px; margin-bottom: 14px; }
 .empty { color: var(--muted); }

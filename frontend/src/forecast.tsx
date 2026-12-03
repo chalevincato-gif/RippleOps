@@ -56,7 +56,7 @@ function ProductForecast({ run, product }: { run: Run; product: string }) {
       <option value="">Selected model</option>
       {options.map(name => <option key={name} value={name}>{name}</option>)}
     </select></label>
-    {series.status === 'ready' && <p>{series.data.model ?? run.model}{series.data.segment && ' ? ' + series.data.segment + ' demand'}</p>}
+    {series.status === 'ready' && <p>{series.data.model ?? run.model}{series.data.segment && ' · ' + series.data.segment + ' demand'}</p>}
     </section>}
     {series.status === 'loading' && <p role="status">Loading product forecast...</p>}
     {series.status === 'error' && <p role="alert">{series.message}</p>}
@@ -81,21 +81,21 @@ export function ForecastPanel() {
       <label>Product <select value={product} onChange={event => setSelected(event.target.value)}>
         {products.map(item => <option key={item.product_id} value={item.product_id}>{item.product_id} {item.description}</option>)}
       </select></label>
-      <p>{run.model} Â· {run.details.horizon} days Â· Trained {run.finished_at?.slice(0, 10)}
+      <p>{run.model} · {run.details.horizon} days · Trained {run.finished_at?.slice(0, 10)}
         {run.details.training_end && ' using sales through ' + run.details.training_end}</p>
     </section>
     <ProductForecast key={run.id + '/' + product} run={run} product={product} />
   </>
 }
 
-const number = (value?: number | null) => value == null ? 'â€”' : value.toFixed(2)
+const number = (value?: number | null) => value == null ? '—' : value.toFixed(2)
 
 function Comparison({ title, rows, windows, group }: {
   title: string; rows: Metric[]; windows?: boolean; group?: 'segment' | 'horizon' | 'frequency' | 'volume' | 'lead_week'
 }) {
   return <section className="panel"><h2>{title}</h2><div className="table-wrap"><table aria-label={title}>
     <thead><tr><th>Model</th>{group && <th>{group === 'lead_week' ? 'Lead week' : group}</th>}{windows && <th>Training cutoff</th>}<th>MAE</th><th>RMSE</th><th>WAPE</th><th>Bias</th><th>MASE</th><th>Products</th><th>Predictions</th><th>Fit time (s)</th></tr></thead>
-    <tbody>{rows.map(row => <tr key={row.model + (row.cutoff ?? '') + (group ? row[group] : '')}><td>{row.model}</td>{group && <td>{row[group]}</td>}{windows && <td>{row.cutoff}</td>}<td>{number(row.mae)}</td><td>{number(row.rmse)}</td><td>{row.wape == null ? 'â€”' : number(row.wape * 100) + '%'}</td><td>{number(row.bias)}</td><td>{number(row.mase)}</td><td>{row.products}</td><td>{row.predictions}</td><td>{number(row.training_seconds)}</td></tr>)}</tbody>
+    <tbody>{rows.map(row => <tr key={row.model + (row.cutoff ?? '') + (group ? row[group] : '')}><td>{row.model}</td>{group && <td>{row[group]}</td>}{windows && <td>{row.cutoff}</td>}<td>{number(row.mae)}</td><td>{number(row.rmse)}</td><td>{row.wape == null ? '—' : number(row.wape * 100) + '%'}</td><td>{number(row.bias)}</td><td>{number(row.mase)}</td><td>{row.products}</td><td>{row.predictions}</td><td>{number(row.training_seconds)}</td></tr>)}</tbody>
   </table></div></section>
 }
 
@@ -216,14 +216,14 @@ export function EvaluationPanel() {
     {completed.length > 1 && <section className="panel"><label>Evaluation run <select value={selectedRun}
       onChange={event => { setSelectedRun(event.target.value); setProduct('') }}>
       <option value="">Latest completed run</option>
-      {completed.map(run => <option key={run.id} value={run.id}>Run {run.id} ? {run.model}</option>)}
+      {completed.map(run => <option key={run.id} value={run.id}>Run {run.id} · {run.model}</option>)}
     </select></label></section>}
     {metrics.status === 'loading' && <p role="status">Loading evaluation results...</p>}
     {metrics.status === 'error' && <p role="alert">{metrics.message}</p>}
     {metrics.status === 'ready' && (metrics.data.run ? <>
       <p>Best-performing model <strong>{metrics.data.run.model}</strong></p>
       {metrics.data.run.details.revenue_coverage != null && <p>
-        Training-period revenue covered Â· {number(metrics.data.run.details.revenue_coverage * 100)}%
+        Training-period revenue covered · {number(metrics.data.run.details.revenue_coverage * 100)}%
       </p>}
       {Object.entries(metrics.data.failures ?? {}).map(([model, failure]) =>
         <p key={model} role="status">{model} encountered a training error ({failure}).</p>)}
