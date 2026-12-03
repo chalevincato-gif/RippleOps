@@ -158,3 +158,49 @@ def test_unavailable_artifact(engine, monkeypatch, tmp_path):
             assert "artifact missing" in response.json()["detail"]
     finally:
         app.dependency_overrides.pop(get_session)
+
+
+def test_demand_segmentation_and_weekly_origin_alignment():
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("statsforecast")
+    from rippleops.forecast_engine import demand_profiles, fit, predict
+
+    dates = pd.date_range("2020-01-01", periods=84)
+    frame = pd.concat([
+        pd.DataFrame({"unique_id": code, "ds": dates, "y": pattern * (84 // len(pattern))})
+        for code, pattern in {
+            "smooth": [2],
+            "erratic": [1, 100],
+            "intermittent": [0, 2],
+            "lumpy": [0, 1, 0, 100],
+        }.items()
+    ], ignore_index=True)
+    profiles = demand_profiles(frame)
+    assert profiles.segment.str.lower().to_dict() == {code: code for code in frame.unique_id.unique()}
+    future = predict(fit("WeeklyNaive", frame), "WeeklyNaive")
+    smooth = future[future.unique_id == "smooth"]
+    assert smooth.ds.iloc[0] == dates[-1] + pd.Timedelta(days=1)
+    assert len(smooth) == 28
+    assert smooth.predicted.sum() == pytest.approx(56)
+
+
+def test_residual_intervals_only_use_prior_folds(monkeypatch):
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("statsforecast")
+    from rippleops import forecast_engine as engine
+
+    dates = pd.date_range("2020-01-01", periods=140)
+    frame = pd.DataFrame({"unique_id": "sample", "ds": dates, "y": [i % 7 for i in range(140)]})
+    monkeypatch.setattr(engine, "MODELS", ("Naive",))
+    _, metrics, points = engine.benchmark(frame, [dates[83], dates[111]])
+    first, second = [group for _, group in points.groupby("cutoff")]
+    assert first.lower.isna().all()
+    assert second.lower.notna().all() and second.upper.notna().all()
+    assert (second.lower >= 0).all()
+    assert metrics["intervals"][0]["predictions"] == 28
+    assert metrics["weekly"][0]["predictions"] == 8
+    assert metrics["policy"]["predictions"] == 28
+    changed = frame.copy()
+    changed.loc[changed.ds > dates[111], "y"] = 999
+    _, _, changed_points = engine.benchmark(changed, [dates[83], dates[111]])
+    pd.testing.assert_frame_equal(points[["lower", "upper"]], changed_points[["lower", "upper"]])

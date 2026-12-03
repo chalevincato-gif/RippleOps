@@ -30,6 +30,7 @@ afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 function mockApi(mode: 'filled' | 'empty' | 'unavailable' = 'filled') {
@@ -37,6 +38,8 @@ function mockApi(mode: 'filled' | 'empty' | 'unavailable' = 'filled') {
     const url = new URL(path, 'http://localhost')
     if (url.pathname === '/api/health') return Response.json({ status: 'ok', service: 'rippleops' })
     if (mode === 'unavailable') return new Response(null, { status: 503 })
+    if (url.pathname === '/api/inventory/assumptions') return Response.json({ synthetic: true, currency: 'GBP', assumptions: {} })
+    if (url.pathname === '/api/forecast/results') return Response.json({ run: null, products: [] })
     if (url.pathname === '/api/forecast/models') return Response.json([])
     if (url.pathname === '/api/forecast/metrics') return Response.json({ run: null, overall: [], windows: [], products: [] })
     if (url.pathname === '/api/analytics/overview') return Response.json(overview)
@@ -65,20 +68,22 @@ async function render(page = 'overview') {
 it('renders historical, validation and future forecast values from the API', async () => {
   const run = { id: 1, model: 'Naive', status: 'completed', finished_at: '2026-12-03',
     details: { horizon: 28, training_end: '2011-12-09' } }
-  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+  const request = vi.fn(async (path: string) => {
     if (path === '/api/health') return Response.json({ status: 'ok', service: 'rippleops' })
     if (path === '/api/forecast/results') {
       return Response.json({ run, products: [{ product_id: 'A', description: 'Paper' }] })
     }
-    if (path === '/api/forecast/products/A?run_id=1') {
-      return Response.json({ run,
+    if (path.startsWith('/api/forecast/products/A?run_id=1')) {
+      return Response.json({ run, segment: 'Lumpy', available_models: ['Naive', 'AutoETS'],
+        model: path.includes('AutoETS') ? 'AutoETS' : 'Naive',
         history: [{ date: '2011-12-08', y: 17, predicted: null }],
         validation: [{ date: '2011-12-09', y: 25, predicted: 20 }],
-        future: [{ date: '2011-12-10', y: null, predicted: 23 }],
+        future: [{ date: '2011-12-10', y: null, predicted: 23, lower: 15, upper: 40 }],
       })
     }
     throw new Error('Unexpected request ' + path)
-  }))
+  })
+  vi.stubGlobal('fetch', request)
   await render('forecast')
   expect(host.textContent).toContain('Naive')
   expect(host.textContent).toContain('Paper')
@@ -86,6 +91,14 @@ it('renders historical, validation and future forecast values from the API', asy
   expect(host.textContent).toContain('28-day forecast')
   expect(host.textContent).toContain('2011-12-10')
   expect(host.textContent).toContain('23')
+  expect(host.textContent).toContain('Lumpy demand')
+  expect(host.querySelector('svg polygon')).not.toBeNull()
+  const model = host.querySelectorAll('select')[1]
+  await act(async () => {
+    model.value = 'AutoETS'
+    model.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(request).toHaveBeenCalledWith('/api/forecast/products/A?run_id=1&model=AutoETS', { signal: expect.any(AbortSignal) })
 })
 
 describe('analytics dashboard', () => {
@@ -159,6 +172,10 @@ it('renders measured model metrics and the selected model', async () => {
     products: 100, predictions: 8400, training_seconds: 1.25 }
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     if (path.startsWith('/api/forecast/models')) return Response.json([run])
+    if (path.startsWith('/api/forecast/comparison')) return Response.json({
+      run, weekly: [metric], segments: [{ ...metric, segment: 'Smooth' }], horizons: [], policy: { Smooth: 'Naive' },
+      intervals: [{ model: 'Naive', coverage: 0.8, mean_width: 20, predictions: 100, level: 90 }],
+    })
     if (path.startsWith('/api/forecast/metrics')) return Response.json({
       run, overall: [metric], windows: [{ ...metric, cutoff: '2011-11-11' }], products: [],
     })
@@ -168,4 +185,47 @@ it('renders measured model metrics and the selected model', async () => {
   expect(host.textContent).toContain('Best-performing model Naive')
   expect(host.querySelector('[aria-label="Model comparison"]')?.textContent).toContain('20.00%')
   expect(host.querySelector('[aria-label="Evaluation windows"]')?.textContent).toContain('2011-11-11')
+  expect(host.querySelector('[aria-label="Weekly demand evaluation"]')?.textContent).toContain('20.00%')
+  expect(host.querySelector('[aria-label="Daily performance by demand segment"]')?.textContent).toContain('Smooth')
+  expect(host.querySelector('[aria-label="Prediction interval evaluation"]')?.textContent).toContain('80.00%')
+})
+
+
+it('recalculates the synthetic replenishment when assumed stock changes', async () => {
+  vi.useFakeTimers()
+  const analytics = mockApi()
+  const request = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/api/inventory/assumptions') return Response.json({
+      synthetic: true, currency: 'GBP', assumptions: {
+        current_stock: 0, lead_time_days: 7, service_level: .95, minimum_order_quantity: 1, budget: 100, unit_cost: 1,
+      },
+    })
+    if (path === '/api/forecast/results') return Response.json({
+      run: { id: 1 }, products: [{ product_id: 'B-12', description: 'Ceramic dish' }],
+    })
+    if (path === '/api/inventory/recommendation') {
+      const { assumptions } = JSON.parse(String(init?.body))
+      return Response.json({
+        model: 'Naive', expected_lead_time_demand: 10, safety_stock: 2, reorder_point: 12,
+        suggested_quantity: Math.max(0, 12 - assumptions.current_stock), purchase_cost: 0,
+        remaining_budget: 100, budget_limited: false, uncertainty_source: 'held_out_errors',
+      })
+    }
+    if (path === '/api/inventory/scenarios') return Response.json({
+      scenarios: [{ name: 'Base', lead_time_demand: 10, stockout_units: 0, excess_stock_units: 2, projected_stock_after_receipt: 2 }],
+    })
+    return analytics(path)
+  })
+  vi.stubGlobal('fetch', request)
+  await render('inventory')
+  await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+  expect(host.textContent).toContain('Suggested purchase quantity12')
+  expect(host.querySelector('[aria-label="Simulated inventory scenarios"]')?.textContent).toContain('Base')
+  const stock = Array.from(host.querySelectorAll('label')).find(label => label.textContent === 'Current stock (units)')?.querySelector('input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(stock, '5')
+    stock.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+  expect(host.textContent).toContain('Suggested purchase quantity7')
 })

@@ -3,6 +3,7 @@ import { DateFilter, InventoryPanel, OverviewPanel, SalesPanel } from './analyti
 import type { DateRange } from './api'
 import { checkHealth } from './health'
 import { EvaluationPanel, ForecastPanel } from './forecast'
+import { InventoryPlanner } from './inventory'
 
 const pages = [
   ['overview', 'Overview', 'Track historical sales, orders, and top products.'],
@@ -55,7 +56,10 @@ export function App() {
         {(page === 'overview' || page === 'sales' || page === 'inventory') && <DateFilter range={range} change={setRange} />}
         {page === 'overview' && <OverviewPanel range={range} />}
         {page === 'sales' && <SalesPanel range={range} />}
-        {page === 'inventory' && <InventoryPanel key={range.start_date + '/' + range.end_date} range={range} />}
+        {page === 'inventory' && <>
+          <InventoryPanel key={range.start_date + '/' + range.end_date} range={range} />
+          <InventoryPlanner />
+        </>}
         {page === 'forecast' && <ForecastPanel />}
         {page === 'models' && <EvaluationPanel />}
       </main>

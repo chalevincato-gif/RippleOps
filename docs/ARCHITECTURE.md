@@ -29,3 +29,9 @@ Invalid filters and malformed workbooks return 422, a missing workbook returns 4
 The forecast routes use the import's daily gross-unit aggregates. Training runs in a single background worker per API process, and the same training pipeline is available through the CLI. Migration 0003 adds forecast run metadata, metric reports and per-product prediction snapshots. Local artifacts and MLflow tracking live under the Git-ignored forecast directory. Dashboard prediction reads use persisted snapshots, while the prediction POST reloads the selected model.
 
 See the [model methodology](MODEL_METHODOLOGY.md) for the API contract and [forecast evaluation](FORECAST_EVALUATION.md) for experiment interpretation.
+
+## Operational diagnostics
+
+Forecast run reports persist the expanded score breakdowns, segment profiles, matched policy evaluation and interval diagnostics in the existing metrics JSON. Product snapshots retain the default policy forecast and per-model alternatives. The model artifact contains the fitted candidates for repeat inference, and prior single-model artifacts remain readable. The expanded APIs reuse the existing run identifier and tables.
+
+The inventory planner reads an available forecast snapshot and accepts synthetic assumptions per request. Recommendations and scenarios run synchronously in an independent calculation module. The UI retains the existing historical inventory analytics and adds the simulator alongside it. [Inventory decision methodology](INVENTORY_DECISION_METHODOLOGY.md)

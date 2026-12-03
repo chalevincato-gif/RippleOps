@@ -7,12 +7,14 @@ from rippleops.api import router
 from rippleops.data_api import router as data_router
 from rippleops.db import DatabaseNotConfigured
 from rippleops.forecast_api import router as forecast_router
+from rippleops.inventory_api import router as inventory_router
 
 app = FastAPI(title="RippleOps", version="0.1.0")
 app.include_router(router)
 app.include_router(data_router)
 app.include_router(analytics_router)
 app.include_router(forecast_router)
+app.include_router(inventory_router)
 
 
 @app.exception_handler(DatabaseNotConfigured)

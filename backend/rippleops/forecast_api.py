@@ -1,3 +1,4 @@
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pickle import UnpicklingError
@@ -22,7 +23,7 @@ slot = BoundedSemaphore()
 
 class TrainRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    limit: int = Field(default=100, ge=1, le=300)
+    limit: int = Field(default=100, ge=1, le=500)
     windows: int = Field(default=3, ge=1, le=3)
 
 
@@ -51,6 +52,8 @@ class Point(BaseModel):
     date: str
     y: float | None = None
     predicted: float | None = None
+    lower: float | None = None
+    upper: float | None = None
 
 
 class Series(BaseModel):
@@ -58,10 +61,12 @@ class Series(BaseModel):
     history: list[Point]
     validation: list[Point]
     future: list[Point]
+    segment: str | None = None
+    model: str | None = None
+    available_models: list[str] = Field(default_factory=list)
 
 
-class Metric(BaseModel):
-    model: str
+class Score(BaseModel):
     mae: float
     rmse: float
     wape: float | None
@@ -69,9 +74,20 @@ class Metric(BaseModel):
     mase: float | None
     products: int
     predictions: int
+
+
+class Metric(Score):
+    model: str
     training_seconds: float | None = None
     cutoff: str | None = None
     unique_id: str | None = None
+    segment: str | None = None
+    horizon: int | None = None
+    lead_week: int | None = None
+    frequency: str | None = None
+    volume: str | None = None
+    actual_units: float | None = None
+    zero_frequency: float | None = None
 
 
 class Metrics(BaseModel):
@@ -80,6 +96,51 @@ class Metrics(BaseModel):
     windows: list[Metric] = Field(default_factory=list)
     failures: dict[str, str] = Field(default_factory=dict)
     products: list[Metric] = Field(default_factory=list)
+
+
+class SegmentSummary(BaseModel):
+    segment: str
+    products: int
+    zero_frequency: float | None = None
+    training_units: float | None = None
+
+
+class Segments(BaseModel):
+    run: Run | None
+    segments: list[SegmentSummary] = Field(default_factory=list)
+
+
+class IntervalMetric(BaseModel):
+    model: str
+    coverage: float
+    predictions: int
+    level: float | None = None
+    mean_width: float | None = None
+
+
+class Comparison(BaseModel):
+    run: Run | None
+    overall: list[Metric] = Field(default_factory=list)
+    weekly: list[Metric] = Field(default_factory=list)
+    horizons: list[Metric] = Field(default_factory=list)
+    segments: list[Metric] = Field(default_factory=list)
+    frequency: list[Metric] = Field(default_factory=list)
+    volume: list[Metric] = Field(default_factory=list)
+    intervals: list[IntervalMetric] = Field(default_factory=list)
+    policy: dict[str, str] = Field(default_factory=dict)
+    policy_backtest: Score | None = None
+    global_backtest: Score | None = None
+    failures: dict[str, str] = Field(default_factory=dict)
+
+
+class Diagnostics(BaseModel):
+    run: Run
+    product_id: str
+    segment: str | None
+    metrics: list[Metric]
+    zero_frequency: float | None = None
+    adi: float | None = None
+    cv2: float | None = None
 
 
 @router.post("/train", status_code=202)
@@ -120,7 +181,7 @@ def _completed(session, run_id):
 @router.get("/metrics")
 def metrics(session: Database, run_id: RunId = None) -> Metrics:
     run = _completed(session, run_id)
-    return Metrics(run=run, **session.get(ForecastMetrics, run.id).report) if run else Metrics(run=None)
+    return Metrics(run=run, **_report(session, run)) if run else Metrics(run=None)
 
 
 @router.get("/results")
@@ -129,14 +190,69 @@ def results(session: Database, run_id: RunId = None) -> Result:
     return Result(run=run, products=store.products(session, run.id) if run else [])
 
 
-@router.get("/products/{product_id}")
-def history(product_id: Annotated[str, Path(min_length=1, max_length=64)], session: Database,
-            run_id: RunId = None) -> Series:
+def _report(session, run):
+    if run is None:
+        return {}
+    report = session.get(ForecastMetrics, run.id)
+    return report.report if report else {}
+
+
+@router.get("/segments")
+def segments(session: Database, run_id: RunId = None) -> Segments:
+    run = _completed(session, run_id)
+    groups = defaultdict(list)
+    for profile in _report(session, run).get("profiles", {}).values():
+        groups[profile["segment"]].append(profile)
+    return Segments(run=run, segments=[
+        SegmentSummary(segment=segment, products=len(rows),
+                       zero_frequency=sum(row["zero_rate"] for row in rows) / len(rows),
+                       training_units=sum(row["units"] for row in rows))
+        for segment, rows in sorted(groups.items())
+    ])
+
+
+@router.get("/comparison")
+def comparison(session: Database, run_id: RunId = None) -> Comparison:
+    run = _completed(session, run_id)
+    report = _report(session, run)
+    return Comparison(run=run, **{
+        **report, "policy": report.get("segment_models", {}),
+        "policy_backtest": report.get("policy"), "global_backtest": report.get("policy_global"),
+    })
+
+
+ProductId = Annotated[str, Path(min_length=1, max_length=64)]
+
+
+def _product(session, product_id, run_id):
     run = _completed(session, run_id)
     row = session.get(ForecastPrediction, (run.id, product_id)) if run else None
     if row is None:
         raise HTTPException(404, "Forecast unavailable for this product.")
-    return Series(run=run, **row.series)
+    return run, row.series
+
+
+@router.get("/products/{product_id}/diagnostics")
+def diagnostics(product_id: ProductId, session: Database, run_id: RunId = None) -> Diagnostics:
+    run, series = _product(session, product_id, run_id)
+    rows = [row for row in _report(session, run).get("products", []) if row["unique_id"] == product_id]
+    return Diagnostics(run=run, product_id=product_id, segment=series.get("segment"),
+                       metrics=rows, **series.get("demand_profile", {}))
+
+
+@router.get("/products/{product_id}")
+def history(product_id: ProductId, session: Database, run_id: RunId = None,
+            model: Annotated[str | None, Query(max_length=64)] = None) -> Series:
+    run, series = _product(session, product_id, run_id)
+    default = series.get("model", run.model)
+    alternatives = series.get("alternatives", {})
+    available = list(dict.fromkeys(name for name in (default, *alternatives) if name))
+    if model is not None and model not in available:
+        raise HTTPException(404, "Forecast model unavailable for this product.")
+    selected = alternatives.get(model, series)
+    return Series(run=run, history=series["history"], validation=selected["validation"],
+                  future=selected["future"], segment=series.get("segment"),
+                  model=model or default, available_models=available)
 
 
 class PredictRequest(BaseModel):

@@ -10,7 +10,7 @@ from rippleops.forecast_store import create_run, train
 
 def main():
     parser = argparse.ArgumentParser(description="Benchmark and train a demand forecast.")
-    parser.add_argument("--limit", type=int, default=100, choices=range(1, 301), metavar="1–300")
+    parser.add_argument("--limit", type=int, default=100, choices=range(1, 501), metavar="1-500")
     parser.add_argument("--windows", type=int, default=3, choices=range(1, 4))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)

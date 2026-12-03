@@ -1,3 +1,4 @@
+from collections import defaultdict
 import logging
 import os
 from datetime import datetime, timedelta, timezone
@@ -50,7 +51,7 @@ def artifact(run):
 
 
 def _points(frame, *columns):
-    return [{"date": row[0].date().isoformat(), **{key: float(value)
+    return [{"date": row[0].date().isoformat(), **{key: float(value) if value == value else None
             for key, value in zip(columns, row[1:])}}
             for row in frame[["ds", *columns]].itertuples(index=False, name=None)]
 
@@ -86,43 +87,71 @@ def _track(run_id, name, details, metrics, path, benchmark_points):
     return tracking_id
 
 
+def _variants(forecast, points):
+    validation_columns = [key for key in ("y", "predicted", "lower", "upper") if key in points]
+    future_columns = [key for key in ("predicted", "lower", "upper") if key in forecast]
+    validation = {code: _points(group, *validation_columns)
+                  for code, group in points.groupby("unique_id", observed=True)}
+    return {code: {"future": _points(group, *future_columns), "validation": validation[code]}
+            for code, group in forecast.groupby("unique_id", observed=True)}
+
 def train(run_id, frame, cutoffs, engine=None):
     with Session(engine or get_engine()) as session:
         run = session.get(ForecastRun, run_id)
         try:
             import joblib
 
-            from rippleops.forecast_engine import CONFIG, benchmark, fit, predict
+            from rippleops.forecast_engine import CONFIG, INTERVAL_LEVEL, benchmark, fit, future_intervals, predict
 
             start = perf_counter()
             ranking, metrics, points = benchmark(frame, cutoffs)
+            models = {}
+            variants = defaultdict(dict)
+            eligible_codes = set(frame.unique_id)
             for name in ranking:
                 try:
-                    final_model = fit(name, frame)
-                    future = predict(final_model, name)
-                    break
+                    model = fit(name, frame)
+                    candidate = points[points.model == name]
+                    forecast = future_intervals(predict(model, name), points, name, metrics.get("profiles"))
+                    model_variants = _variants(forecast, candidate)
+                    if model_variants.keys() != eligible_codes:
+                        raise ValueError("Final prediction is missing products.")
+                    for code, variant in model_variants.items():
+                        variants[code][name] = variant
+                    models[name] = model
                 except Exception as error:
                     metrics["failures"][name] = f"Final fit: {type(error).__name__}"
                     logging.getLogger(__name__).exception("Final fit failed for %s", name)
-            else:
+            if not models:
                 raise ValueError("All final forecast fits failed.")
+            name = next(iter(models))
             path = artifact(run)
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")
-            joblib.dump(final_model, temporary, compress=3)
+            joblib.dump({"models": models}, temporary, compress=3)
             temporary.replace(path)
             details = {**run.details, "import_run_id": run.import_run_id, "features": CONFIG,
                        "versions": {package: version(package) for package in
                                     ("mlforecast", "statsforecast", "lightgbm", "mlflow-skinny", "pandas", "numpy")},
-                       "training_seconds": perf_counter() - start}
+                       "training_seconds": perf_counter() - start,
+                       "products": len(eligible_codes), "available_models": list(models),
+                       "interval_level": INTERVAL_LEVEL}
             details["mlflow_run_id"] = _track(run_id, name, details, metrics, path, points)
             run.details = details
-            for code, history in frame.groupby("unique_id"):
+            for code, history in frame.groupby("unique_id", observed=True):
+                profile = metrics.get("profiles", {}).get(code, {})
+                segment = profile.get("segment")
+                alternatives = variants[code]
+                chosen = metrics.get("segment_models", {}).get(segment, name)
+                if chosen not in alternatives:
+                    chosen = name
                 session.add(ForecastPrediction(
                     run_id=run_id, product_id=code, series={
                         "history": _points(history.tail(112), "y"),
-                        "validation": _points(points[(points.unique_id == code) & (points.model == name)], "y", "predicted"),
-                        "future": _points(future[future.unique_id == code], "predicted"),
+                        **alternatives[chosen], "model": chosen, "segment": segment,
+                        "demand_profile": {"adi": profile.get("adi"), "cv2": profile.get("cv2"),
+                                           "zero_frequency": profile.get("zero_rate")},
+                        "alternatives": {key: value for key, value in alternatives.items() if key != chosen},
                     },
                 ))
             session.add(ForecastMetrics(run_id=run_id, report=metrics))
@@ -162,11 +191,26 @@ def regenerate(session, run):
 
     from rippleops.forecast_engine import load_model, predict
 
-    forecast = predict(load_model(path), run.model)
-    points = {code: _points(group, "predicted") for code, group in forecast.groupby("unique_id")}
+    artifact_data = load_model(path)
+    models = artifact_data["models"] if isinstance(artifact_data, dict) else {run.model: artifact_data}
     rows = session.scalars(select(ForecastPrediction).where(ForecastPrediction.run_id == run.id)).all()
-    if points.keys() != {row.product_id for row in rows}:
-        raise ValueError("Saved model product set does not match its forecast run.")
-    for row in rows:
-        row.series = {**row.series, "future": points[row.product_id]}
+    for name, model in models.items():
+        forecast = predict(model, name)
+        points = {code: _points(group, "predicted") for code, group in forecast.groupby("unique_id", observed=True)}
+        if points.keys() != {row.product_id for row in rows}:
+            raise ValueError("Saved model product set does not match its forecast run.")
+        for row in rows:
+            series = row.series
+            old = series if series.get("model", run.model) == name else series["alternatives"][name]
+            previous = {point["date"]: point for point in old["future"]}
+            future = points[row.product_id]
+            for point in future:
+                prior = previous.get(point["date"], {})
+                if prior.get("lower") is not None and prior.get("upper") is not None:
+                    shift = point["predicted"] - prior["predicted"]
+                    point.update(lower=max(0, prior["lower"] + shift), upper=max(0, prior["upper"] + shift))
+            if old is series:
+                row.series = {**series, "future": future}
+            else:
+                row.series = {**series, "alternatives": {**series["alternatives"], name: {**old, "future": future}}}
     session.commit()
