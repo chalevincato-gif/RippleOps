@@ -22,7 +22,7 @@ function currentPage(): Page {
 export function App() {
   const [page, setPage] = useState(currentPage)
   const [range, setRange] = useState<DateRange>({ start_date: '', end_date: '' })
-  const [health, setHealth] = useState<'Checking API' | 'API online' | 'API unavailable'>('Checking API')
+  const [health, setHealth] = useState<'Checking API' | 'API online' | 'Data service unavailable' | 'API unavailable'>('Checking API')
 
   useEffect(() => {
     const navigate = () => setPage(currentPage())
@@ -32,10 +32,22 @@ export function App() {
 
   useEffect(() => {
     const controller = new AbortController()
-    checkHealth(controller.signal).then(
-      () => { if (!controller.signal.aborted) setHealth('API online') },
-      () => { if (!controller.signal.aborted) setHealth('API unavailable') },
-    )
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])
+    async function updateConnection() {
+      try {
+        await checkHealth(signal)
+      } catch {
+        if (!controller.signal.aborted) setHealth('API unavailable')
+        return
+      }
+      try {
+        const ready = await fetch('/api/ready', { signal })
+        if (!controller.signal.aborted) setHealth(ready.ok ? 'API online' : 'Data service unavailable')
+      } catch {
+        if (!controller.signal.aborted) setHealth('Data service unavailable')
+      }
+    }
+    void updateConnection()
     return () => controller.abort()
   }, [])
 

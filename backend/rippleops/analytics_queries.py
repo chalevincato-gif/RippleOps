@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
 
-from sqlalchemy import distinct, extract, func, select, true
+from sqlalchemy import Date, cast, distinct, func, select, true
 from sqlalchemy.orm import Session
 
 from rippleops.analytics_schemas import (
@@ -85,27 +85,25 @@ def overview(session: Session, window: DateRange) -> Overview:
     )
 
 
-def _period_columns(granularity: Granularity):
-    if granularity == "monthly":
-        return (
-            extract("year", Daily.day).label("period_year"),
-            extract("month", Daily.day).label("period_month"),
-        )
-    return (Daily.day.label("period_day"),)
+def _period_column(session: Session, granularity: Granularity):
+    if granularity == "daily":
+        return Daily.day.label("period")
+    if session.get_bind().dialect.name == "sqlite":
+        return func.substr(Daily.day, 1, 7).label("period")
+    return cast(func.date_trunc("month", Daily.day), Date).label("period")
 
 
 def _period_date(row: Mapping) -> date:
-    if "period_day" in row:
-        return row["period_day"]
-    return date(int(row["period_year"]), int(row["period_month"]), 1)
+    period = row["period"]
+    return date.fromisoformat(period + "-01") if isinstance(period, str) else period
 
 
 def sales(session: Session, filters: SalesFilter) -> SalesHistory:
-    period = _period_columns(filters.granularity)
-    statement = select(*period, *_metric_sums(Daily)).where(*_day_filter(filters))
+    period = _period_column(session, filters.granularity)
+    statement = select(period, *_metric_sums(Daily)).where(*_day_filter(filters))
     if filters.stock_code is not None:
         statement = statement.where(Daily.product_code == filters.stock_code)
-    rows = session.execute(statement.group_by(*period).order_by(*period)).mappings()
+    rows = session.execute(statement.group_by(period).order_by(period)).mappings()
     return SalesHistory(
         granularity=filters.granularity,
         points=[SalesPoint(period=_period_date(row), **_sales_metrics(row).model_dump()) for row in rows],
@@ -191,13 +189,13 @@ def products(session: Session, filters: ProductFilter) -> ProductPage:
 
 
 def returns(session: Session, filters: PeriodFilter) -> ReturnAnalysis:
-    period = _period_columns(filters.granularity)
+    period = _period_column(session, filters.granularity)
     fields = ("returned_units", "returned_value", "return_lines", "cancelled_lines")
     rows = session.execute(
-        select(*period, *(func.sum(getattr(Daily, name)).label(name) for name in fields))
+        select(period, *(func.sum(getattr(Daily, name)).label(name) for name in fields))
         .where(*_day_filter(filters), (Daily.return_lines > 0) | (Daily.cancelled_lines > 0))
-        .group_by(*period)
-        .order_by(*period)
+        .group_by(period)
+        .order_by(period)
     ).mappings()
     points = [ReturnPoint(period=_period_date(row), **{name: row[name] for name in fields}) for row in rows]
     totals = ReturnMetrics(**{name: sum(getattr(point, name) for point in points) for name in fields})

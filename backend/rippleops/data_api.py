@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
+from rippleops.access import require_admin
 from rippleops.db import get_session
 from rippleops.import_store import DatasetConflict, import_workbook, latest_run
 from rippleops.retail import ATTRIBUTION, LICENSE, SOURCE_PATH, SOURCE_URL, DatasetError
@@ -80,6 +81,7 @@ def data_quality(session: Database) -> QualityResponse:
 
 @router.post(
     "/import", status_code=201, response_model=ImportResponse,
+    dependencies=[Depends(require_admin)],
     responses={200: {"model": ImportResponse, "description": "Workbook already imported"}},
 )
 def start_import(session: Database, response: Response, request: ImportRequest | None = None) -> ImportResponse:

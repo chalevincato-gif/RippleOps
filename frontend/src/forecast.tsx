@@ -9,9 +9,9 @@ type Point = { date: string; y: number | null; predicted: number | null; lower?:
 type Series = { run: Run; history: Point[]; validation: Point[]; future: Point[]; segment?: string | null; model?: string | null; available_models?: string[] }
 type Metric = { model: string; mae: number; rmse: number; wape: number | null; bias: number; mase: number | null; cutoff?: string;
   products: number; predictions: number; training_seconds?: number; unique_id?: string; segment?: string; horizon?: number | string; frequency?: number | string; volume?: number | string; lead_week?: number | null }
-type Metrics = { run: Run | null; overall: Metric[]; windows: Metric[]; products: Metric[]; failures?: Record<string, string> }
+type Metrics = { run: Run | null; overall: Metric[]; windows: Metric[]; products: Metric[]; product_ids?: string[]; failures?: Record<string, string> }
 
-type Diagnostics = { segment?: string | null; zero_frequency?: number | null; adi?: number | null; cv2?: number | null }
+type Diagnostics = { metrics?: Metric[]; segment?: string | null; zero_frequency?: number | null; adi?: number | null; cv2?: number | null }
 type ComparisonData = {
   weekly: Metric[]; horizons: Metric[]; segments: Metric[]; frequency?: Metric[]; volume?: Metric[];
   intervals: { model: string; coverage: number; mean_width: number | null; predictions: number; level?: number }[];
@@ -81,21 +81,21 @@ export function ForecastPanel() {
       <label>Product <select value={product} onChange={event => setSelected(event.target.value)}>
         {products.map(item => <option key={item.product_id} value={item.product_id}>{item.product_id} {item.description}</option>)}
       </select></label>
-      <p>{run.model} · {run.details.horizon} days · Trained {run.finished_at?.slice(0, 10)}
+      <p>{run.model} Â· {run.details.horizon} days Â· Trained {run.finished_at?.slice(0, 10)}
         {run.details.training_end && ' using sales through ' + run.details.training_end}</p>
     </section>
     <ProductForecast key={run.id + '/' + product} run={run} product={product} />
   </>
 }
 
-const number = (value?: number | null) => value == null ? '—' : value.toFixed(2)
+const number = (value?: number | null) => value == null ? 'â€”' : value.toFixed(2)
 
 function Comparison({ title, rows, windows, group }: {
   title: string; rows: Metric[]; windows?: boolean; group?: 'segment' | 'horizon' | 'frequency' | 'volume' | 'lead_week'
 }) {
   return <section className="panel"><h2>{title}</h2><div className="table-wrap"><table aria-label={title}>
     <thead><tr><th>Model</th>{group && <th>{group === 'lead_week' ? 'Lead week' : group}</th>}{windows && <th>Training cutoff</th>}<th>MAE</th><th>RMSE</th><th>WAPE</th><th>Bias</th><th>MASE</th><th>Products</th><th>Predictions</th><th>Fit time (s)</th></tr></thead>
-    <tbody>{rows.map(row => <tr key={row.model + (row.cutoff ?? '') + (group ? row[group] : '')}><td>{row.model}</td>{group && <td>{row[group]}</td>}{windows && <td>{row.cutoff}</td>}<td>{number(row.mae)}</td><td>{number(row.rmse)}</td><td>{row.wape == null ? '—' : number(row.wape * 100) + '%'}</td><td>{number(row.bias)}</td><td>{number(row.mase)}</td><td>{row.products}</td><td>{row.predictions}</td><td>{number(row.training_seconds)}</td></tr>)}</tbody>
+    <tbody>{rows.map(row => <tr key={row.model + (row.cutoff ?? '') + (group ? row[group] : '')}><td>{row.model}</td>{group && <td>{row[group]}</td>}{windows && <td>{row.cutoff}</td>}<td>{number(row.mae)}</td><td>{number(row.rmse)}</td><td>{row.wape == null ? 'â€”' : number(row.wape * 100) + '%'}</td><td>{number(row.bias)}</td><td>{number(row.mase)}</td><td>{row.products}</td><td>{row.predictions}</td><td>{number(row.training_seconds)}</td></tr>)}</tbody>
   </table></div></section>
 }
 
@@ -145,7 +145,7 @@ function ProductDiagnostics({ run, product }: { run: Run; product: string }) {
   if (info.status === 'error') return <p role="alert">{info.message}</p>
   const { segment, zero_frequency, adi, cv2 } = info.data
   if (!segment) return null
-  return <section className="panel"><h2>Product demand profile</h2>
+  return <><section className="panel"><h2>Product demand profile</h2>
     <dl className="metrics">
       <div><dt>Demand segment</dt><dd>{segment}</dd></div>
       <div><dt>Zero-demand days</dt><dd>{zero_frequency == null ? '?' : number(zero_frequency * 100) + '%'}</dd></div>
@@ -153,18 +153,23 @@ function ProductDiagnostics({ run, product }: { run: Run; product: string }) {
       <div><dt>Squared coefficient of variation</dt><dd>{number(cv2)}</dd></div>
     </dl>
   </section>
+    {!!info.data.metrics?.length && <Comparison title="Product metrics" rows={info.data.metrics} />}
+  </>
 }
 
 export function EvaluationPanel() {
   const [refresh, setRefresh] = useState(0)
   const [starting, setStarting] = useState(false)
+  const [token, setToken] = useState('')
   const [error, setError] = useState('')
   const [product, setProduct] = useState('')
   const [cohort, setCohort] = useState(100)
   const [selectedRun, setSelectedRun] = useState('')
   const runs = useApi<Run[]>(base + '/models?limit=20', refresh)
-  const metrics = useApi<Metrics>(base + '/metrics' + (selectedRun ? '?run_id=' + selectedRun : ''), refresh)
+  const metrics = useApi<Metrics>(base + '/metrics?include_products=false' + (selectedRun ? '&run_id=' + selectedRun : ''), refresh)
   const completed = runs.status === 'ready' ? runs.data.filter(run => run.status === 'completed') : []
+  const capabilities = useApi<{ mode: 'demo' | 'development'; administrative_actions: boolean; admin_token_required: boolean }>('/api/capabilities')
+  const access = capabilities.status === 'ready' ? capabilities.data : undefined
   const latest = runs.status === 'ready' ? runs.data[0] : undefined
   const running = latest?.status === 'running'
   useEffect(() => {
@@ -176,11 +181,16 @@ export function EvaluationPanel() {
     setStarting(true)
     setError('')
     try {
-      const response = await fetch(base + '/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ limit: cohort }) })
+      const headers = new Headers({ 'Content-Type': 'application/json' })
+      if (access?.admin_token_required) headers.set('Authorization', 'Bearer ' + token.trim())
+      const response = await fetch(base + '/train', {
+        method: 'POST', headers, body: JSON.stringify({ limit: cohort }), signal: AbortSignal.timeout(30000),
+      })
       if (!response.ok) {
         const body = await response.json().catch(() => ({}))
         throw new Error(typeof body.detail === 'string' ? body.detail : 'Could not start training.')
       }
+      setToken('')
       setRefresh(value => value + 1)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not start training.')
@@ -190,10 +200,16 @@ export function EvaluationPanel() {
   }
   return <>
     <section className="panel">
+      {access?.administrative_actions ? <>
       <label>Training product limit <select value={cohort} onChange={event => setCohort(Number(event.target.value))}>
         <option value={100}>100 products</option><option value={500}>500 products</option>
       </select></label>{' '}
-      <button onClick={train} disabled={starting || running || runs.status === 'loading'}>Train model</button>
+      {access.admin_token_required && <label>Admin token <input type="password" value={token}
+        autoComplete="off" onChange={event => setToken(event.target.value)} /></label>}
+      <button onClick={train} disabled={starting || running || runs.status === 'loading' ||
+        (access.admin_token_required && !token.trim())}>Train model</button>
+      </> : access?.mode === 'demo' ? <p>Read-only demo. Browse prepared model runs below.</p> :
+        <p>{access ? 'Administrative training is disabled.' : 'Training controls are unavailable.'}</p>}
       {(starting || running) && <p role="status">Training forecasting models...</p>}
       {(error || latest?.error || runs.status === 'error') && <p role="alert">{error || latest?.error || (runs.status === 'error' && runs.message)}</p>}
     </section>
@@ -207,7 +223,7 @@ export function EvaluationPanel() {
     {metrics.status === 'ready' && (metrics.data.run ? <>
       <p>Best-performing model <strong>{metrics.data.run.model}</strong></p>
       {metrics.data.run.details.revenue_coverage != null && <p>
-        Training-period revenue covered · {number(metrics.data.run.details.revenue_coverage * 100)}%
+        Training-period revenue covered Â· {number(metrics.data.run.details.revenue_coverage * 100)}%
       </p>}
       {Object.entries(metrics.data.failures ?? {}).map(([model, failure]) =>
         <p key={model} role="status">{model} encountered a training error ({failure}).</p>)}
@@ -216,12 +232,11 @@ export function EvaluationPanel() {
       <Comparison title="Evaluation windows" rows={metrics.data.windows} windows />
       <section className="panel"><label>Product evaluation <select value={product} onChange={event => setProduct(event.target.value)}>
         <option value="">Select a product</option>
-        {Array.from(new Set(metrics.data.products.map(row => row.unique_id))).map(code =>
+        {(metrics.data.product_ids ?? Array.from(new Set(metrics.data.products.map(row => row.unique_id)))).map(code =>
           <option key={code} value={code}>{code}</option>)}
       </select></label></section>
       {product && <>
         <ProductDiagnostics run={metrics.data.run} product={product} />
-        <Comparison title="Product metrics" rows={metrics.data.products.filter(row => row.unique_id === product)} />
       </>}
     </> : <p className="panel empty">No evaluation runs yet. Metrics will appear after models are evaluated.</p>)}
   </>

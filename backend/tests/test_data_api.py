@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from rippleops import data_api
+from rippleops.config import Settings
 from rippleops.db import Base, get_session
 from rippleops.main import app
 from rippleops.models import DailyProductSales, Product, SalesTransaction
@@ -15,6 +16,8 @@ from rippleops.models import DailyProductSales, Product, SalesTransaction
 
 @pytest.fixture
 def dataset(tmp_path, monkeypatch):
+    monkeypatch.setattr("rippleops.access.get_settings",
+                        lambda: Settings(allow_unauthenticated_admin=True, admin_token=None))
     path = tmp_path / "online_retail_II.xlsx"
     monkeypatch.setattr(data_api, "SOURCE_PATH", path)
     engine = create_engine(f"sqlite:///{tmp_path / 'test.sqlite'}")

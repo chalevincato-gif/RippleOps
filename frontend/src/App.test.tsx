@@ -36,6 +36,8 @@ afterEach(async () => {
 function mockApi(mode: 'filled' | 'empty' | 'unavailable' = 'filled') {
   const request = vi.fn(async (path: string) => {
     const url = new URL(path, 'http://localhost')
+    if (url.pathname === '/api/ready') return new Response(null, { status: mode === 'unavailable' ? 503 : 200 })
+    if (url.pathname === '/api/capabilities') return Response.json({ mode: 'demo', administrative_actions: false, admin_token_required: false })
     if (url.pathname === '/api/health') return Response.json({ status: 'ok', service: 'rippleops' })
     if (mode === 'unavailable') return new Response(null, { status: 503 })
     if (url.pathname === '/api/inventory/assumptions') return Response.json({ synthetic: true, currency: 'GBP', assumptions: {} })

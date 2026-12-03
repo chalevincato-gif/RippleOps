@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from rippleops.config import Settings
 from rippleops.db import Base, get_session
 from rippleops.forecast_models import ForecastRun
 from rippleops.main import app
@@ -12,7 +13,9 @@ from rippleops.models import DailyProductSales, ImportRun, Product
 
 
 @pytest.fixture
-def engine(tmp_path):
+def engine(tmp_path, monkeypatch):
+    monkeypatch.setattr("rippleops.access.get_settings",
+                        lambda: Settings(allow_unauthenticated_admin=True, admin_token=None))
     db = create_engine(f"sqlite:///{tmp_path / 'forecast.sqlite'}")
     Base.metadata.create_all(db)
     return db

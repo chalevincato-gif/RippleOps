@@ -1,15 +1,15 @@
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pickle import UnpicklingError
 from threading import BoundedSemaphore
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from rippleops.access import require_admin
 from rippleops.db import get_session
 from rippleops import forecast_store as store
 from rippleops.forecast_models import ForecastMetrics, ForecastPrediction, ForecastRun
@@ -17,7 +17,6 @@ from rippleops.forecast_models import ForecastMetrics, ForecastPrediction, Forec
 router = APIRouter(prefix="/api/forecast", tags=["forecast"])
 Database = Annotated[Session, Depends(get_session)]
 RunId = Annotated[int | None, Query(gt=0)]
-worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="forecast")
 slot = BoundedSemaphore()
 
 
@@ -96,6 +95,7 @@ class Metrics(BaseModel):
     windows: list[Metric] = Field(default_factory=list)
     failures: dict[str, str] = Field(default_factory=dict)
     products: list[Metric] = Field(default_factory=list)
+    product_ids: list[str] = Field(default_factory=list)
 
 
 class SegmentSummary(BaseModel):
@@ -143,8 +143,8 @@ class Diagnostics(BaseModel):
     cv2: float | None = None
 
 
-@router.post("/train", status_code=202)
-def start_training(body: TrainRequest, session: Database) -> Run:
+@router.post("/train", status_code=202, dependencies=[Depends(require_admin)])
+def start_training(body: TrainRequest, session: Database, request: Request) -> Run:
     try:
         from rippleops.forecast_data import ForecastError
     except ImportError as error:
@@ -154,7 +154,7 @@ def start_training(body: TrainRequest, session: Database) -> Run:
         raise HTTPException(409, "Training is already in progress.")
     try:
         run, frame, cutoffs = store.create_run(session, body.limit, body.windows)
-        future = worker.submit(store.train, run.id, frame, cutoffs, session.get_bind())
+        future = request.app.state.forecast_worker.submit(store.train, run.id, frame, cutoffs, session.get_bind())
     except ForecastError as error:
         slot.release()
         raise HTTPException(409, str(error)) from error
@@ -179,9 +179,13 @@ def _completed(session, run_id):
 
 
 @router.get("/metrics")
-def metrics(session: Database, run_id: RunId = None) -> Metrics:
+def metrics(session: Database, run_id: RunId = None, include_products: bool = True) -> Metrics:
     run = _completed(session, run_id)
-    return Metrics(run=run, **_report(session, run)) if run else Metrics(run=None)
+    report = _report(session, run)
+    if not include_products:
+        product_ids = sorted({row["unique_id"] for row in report.get("products", [])})
+        report = {**report, "products": [], "product_ids": product_ids}
+    return Metrics(run=run, **report)
 
 
 @router.get("/results")
@@ -259,7 +263,7 @@ class PredictRequest(BaseModel):
     run_id: int | None = Field(default=None, gt=0)
 
 
-@router.post("/run")
+@router.post("/run", dependencies=[Depends(require_admin)])
 def run_prediction(body: PredictRequest, session: Database) -> Result:
     run = _completed(session, body.run_id)
     if run is None:

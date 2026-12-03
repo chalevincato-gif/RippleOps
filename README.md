@@ -1,65 +1,79 @@
-# RippleOps
+﻿# RippleOps
 
-Operational analytics and demand forecasting for small businesses. The dashboard reports sales and forecasts from UCI Online Retail II. Stock levels require a separate inventory source.
+RippleOps is a retail analytics and ML engineering portfolio project. It turns the public UCI Online Retail II workbook into a sales dashboard, a reproducible forecasting benchmark, and an interactive replenishment simulator.
 
-## Local setup
+- Explore historical sales, returns, and product demand across 1,067,371 imported transactions.
+- Compare 11 candidate forecasts by product, horizon, segment, and evaluation window. Inspect actuals, forecasts, and prediction intervals separately.
+- Simulate lead-time demand, safety stock, purchasing constraints, and stockout or excess-stock scenarios.
 
-From the repository root in PowerShell:
+## Architecture
 
-```powershell
-python -m venv .venv
-& '.\.venv\Scripts\python.exe' -m pip config --site set global.cache-dir 'D:\DevCache\pip'
-& '.\.venv\Scripts\python.exe' -m pip install -r backend/requirements.txt
-npm.cmd --prefix frontend ci --cache 'D:\DevCache\npm'
+```mermaid
+flowchart LR
+  U[UCI Online Retail II] --> I[Download and import CLI]
+  I --> P[(PostgreSQL)]
+  P --> T[Temporal evaluation and training CLI]
+  T --> M[Local MLflow and model artifacts]
+  T --> P
+  P --> A[FastAPI]
+  M --> A
+  A --> R[React dashboard]
 ```
 
-Use an existing PostgreSQL database and role dedicated to RippleOps. Copy `.env.example` to `.env` and set `RIPPLEOPS_DATABASE_URL` using the `postgresql+psycopg` driver. From the repository root, apply migrations, download the workbook, and import it:
+React, TypeScript and Vite power the dashboard. FastAPI, Python 3.12, SQLAlchemy and Alembic serve and persist results in PostgreSQL 18. StatsForecast, MLForecast, LightGBM, pandas and NumPy implement the forecasting pipeline. MLflow tracks local experiments. [Architecture and API map](docs/ARCHITECTURE.md)
+
+## Run RippleOps
+
+### Docker
+
+Copy `.env.example` to `.env` and set a unique URL-safe hex value for `POSTGRES_PASSWORD`. Run these once to seed a fresh demo.
 
 ```powershell
-& '.\.venv\Scripts\python.exe' -m alembic upgrade head
+docker compose up -d db
+docker compose run --rm migrate
+docker compose run --rm api python -m rippleops.cli download
+docker compose run --rm api python -m rippleops.cli import
+docker compose run --rm api python -m rippleops.train_forecast --limit 100
+docker compose run --rm api python -m rippleops.cli demo-check
+```
+
+For ordinary startup, run `docker compose up -d` and open http://localhost:8080. The dashboard defaults to read-only demo mode. Persistent volumes retain the database, workbook and local forecast artifacts. Ordinary startup uses the prepared volumes. [Deployment and storage](docs/DEPLOYMENT.md) · [Demo guide](docs/DEMO_GUIDE.md)
+
+### Local development
+
+Use Python 3.12, Node.js 24 and an existing PostgreSQL instance. Configure `RIPPLEOPS_DATABASE_URL` in the ignored `.env` and use the repository root.
+
+```powershell
+py -3.12 -m venv .venv
+.venv/Scripts/python.exe -m pip install -r backend/requirements-forecast.txt
+npm.cmd --prefix frontend ci
+.venv/Scripts/python.exe -m alembic upgrade head
 $env:PYTHONPATH = 'backend'
-& '.\.venv\Scripts\python.exe' -m rippleops.cli download
-& '.\.venv\Scripts\python.exe' -m rippleops.cli import
+.venv/Scripts/python.exe -m rippleops.cli download
+.venv/Scripts/python.exe -m rippleops.cli import
+.venv/Scripts/python.exe -m rippleops.train_forecast --limit 100
+.venv/Scripts/python.exe -m uvicorn rippleops.main:app --app-dir backend --reload
 ```
 
-The download preserves the Excel workbook under the Git-ignored `data/raw/` directory. The import reads both worksheets and can take several minutes. Run it again to retrieve the same completed run. For a local administrative session, `POST /api/data/import` also imports the workbook already on disk.
+Run `npm.cmd --prefix frontend run dev` in a second terminal and open http://localhost:5173. Local FastAPI exposes OpenAPI at http://localhost:8000/docs. [Development and checks](docs/DEVELOPMENT.md) · [Security and modes](docs/SECURITY.md) · [CI/CD](docs/CI_CD.md)
 
-Start the backend from the repository root:
+## ML lifecycle and benchmark
 
-```powershell
-& '.\.venv\Scripts\python.exe' -m uvicorn rippleops.main:app --app-dir backend --reload
-```
+The importer validates and deduplicates source rows and materializes product-day aggregates. The trainer selects active products using only the initial training period. Each run compares three expanding training windows followed by 28-day holdouts. It persists global, segment, product, horizon and weekly scores and stores fitted models locally for forecast regeneration.
 
-Start the frontend from the repository root in another terminal:
+| Cohort | Earliest-cutoff revenue coverage | Best daily WAPE | Best seven-day WAPE |
+| --- | ---: | ---: | ---: |
+| 100 products | 20.00% | AutoETS 97.39% | TSB 58.02% |
+| 500 products | 50.78% | AutoETS 103.21% | TSB 61.28% |
 
-```powershell
-npm.cmd --prefix frontend run dev
-```
+Daily values and seven-day sums evaluate different targets. The daily errors remain large. [Model methodology](docs/MODEL_METHODOLOGY.md) · [Measured results](docs/FORECAST_EVALUATION.md)
 
-Open http://localhost:5173. Vite proxies `/api` to FastAPI on port 8000. The API's liveness endpoint is `GET /api/health`. A production host should forward `/api` to FastAPI.
+## Demo walkthrough and screenshots
 
-The [OpenAPI explorer](http://localhost:8000/docs) lists request parameters and response schemas. See the [architecture](docs/ARCHITECTURE.md), [data dictionary](docs/DATA_DICTIONARY.md), and [data methodology](docs/DATA_METHODOLOGY.md) for operational details.
+Open Overview for the historical dataset, Demand forecasting to compare models and see future values, Model evaluation for held-out errors, and Inventory analysis to vary synthetic assumptions. The demo guide has a page-by-page walkthrough and screenshot capture instructions. [Demo and screenshot guide](docs/DEMO_GUIDE.md)
 
-## Checks
+## Dataset and limitations
 
-Install `backend/requirements-forecast.txt` in the existing virtual environment to run the full backend suite.
+Daqing Chen, *Online Retail II*, UCI Machine Learning Repository, 2012, licensed CC BY 4.0. The imported historical data spans December 2009 through **December 9, 2011**. The verification forecast extends to January 6, 2012. [UCI dataset and DOI](https://archive.ics.uci.edu/dataset/502/online+retail+ii) · [Data methodology](docs/DATA_METHODOLOGY.md)
 
-```powershell
-& '.\.venv\Scripts\python.exe' -m pytest
-npm.cmd --prefix frontend test
-npm.cmd --prefix frontend exec -- tsc --noEmit -p frontend/tsconfig.json
-npm.cmd --prefix frontend run build
-```
-
-## Demand forecasting
-
-With PostgreSQL configured and the workbook imported, install the forecasting dependencies and train from the repository root.
-
-```powershell
-& '.\.venv\Scripts\python.exe' -m pip install -r backend/requirements-forecast.txt
-& '.\.venv\Scripts\python.exe' -m alembic upgrade head
-$env:PYTHONPATH = 'backend'
-& '.\.venv\Scripts\python.exe' -m rippleops.train_forecast --limit 100 --windows 3
-```
-
-The dashboard's Model evaluation page can also start a training job. Review the resulting comparison and selected model, then choose a product on the Demand forecasting page. [Model methodology and API](docs/MODEL_METHODOLOGY.md) and [forecast evaluation](docs/FORECAST_EVALUATION.md)
+Demand is inferred from recorded sales. Current stock, purchasing costs, supplier terms and lead times are synthetic inputs. Forecast uncertainty and simulations show trade-offs and provide no evidence of guaranteed commercial savings. The repository describes a portfolio system with reproducible local benchmarks.

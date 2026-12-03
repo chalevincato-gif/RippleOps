@@ -35,3 +35,14 @@ See the [model methodology](MODEL_METHODOLOGY.md) for the API contract and [fore
 Forecast run reports persist the expanded score breakdowns, segment profiles, matched policy evaluation and interval diagnostics in the existing metrics JSON. Product snapshots retain the default policy forecast and per-model alternatives. The model artifact contains the fitted candidates for repeat inference, and prior single-model artifacts remain readable. The expanded APIs reuse the existing run identifier and tables.
 
 The inventory planner reads an available forecast snapshot and accepts synthetic assumptions per request. Recommendations and scenarios run synchronously in an independent calculation module. The UI retains the existing historical inventory analytics and adds the simulator alongside it. [Inventory decision methodology](INVENTORY_DECISION_METHODOLOGY.md)
+
+## Platform performance verification
+
+Five warm in-process FastAPI requests were timed per endpoint on the full imported SQLite verification database on the Windows development machine. The measurements include SQL and response serialization. They exclude network transport, browser rendering, gzip and PostgreSQL. The verification used the same workbook and persisted 500-product forecast run throughout.
+
+| Endpoint | Before median | After median | Uncompressed JSON before → after |
+| --- | ---: | ---: | ---: |
+| Forecast run 2 evaluation summary | 115.61 ms | 67.25 ms | 1,970,397 → 22,428 bytes |
+| Monthly sales totals | 1,834.14 ms | 1,041.94 ms | 4,423 → 4,423 bytes |
+
+The dashboard requests `include_products=false` on the metrics endpoint and fetches only the selected product's diagnostics. The default metrics response remains available for full analysis. Monthly SQL groups by one bucket, using a month prefix in SQLite and date truncation in PostgreSQL. Sales and returns use the same grouping. For context, unmodified baseline endpoints measured 859.15 ms for overview, 523.85 ms for a 20-product page, and 13.63 ms for forecast results. These single-machine timings do not establish a PostgreSQL latency target. The daily overview still scans transaction-level data to count distinct orders, which can be profiled with PostgreSQL EXPLAIN when a live environment is available.

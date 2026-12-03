@@ -7,13 +7,16 @@ export function useApi<T>(url: string, refresh = 0): ApiState<T> {
   const [result, setResult] = useState<{ url: string; state: ApiState<T> }>()
   useEffect(() => {
     const controller = new AbortController()
-    getJson<T>(url, controller.signal).then(
+    const timeout = AbortSignal.timeout(15000)
+    const signal = AbortSignal.any([controller.signal, timeout])
+    getJson<T>(url, signal).then(
       data => {
         if (!controller.signal.aborted) setResult({ url, state: { status: 'ready', data } })
       },
       error => {
         if (!controller.signal.aborted) {
-          setResult({ url, state: { status: 'error', message: error instanceof Error ? error.message : 'Sales data request failed.' } })
+          setResult({ url, state: { status: 'error', message: timeout.aborted ? 'The request timed out. Refresh to try again.' :
+            error instanceof Error ? error.message : 'Data request failed.' } })
         }
       },
     )

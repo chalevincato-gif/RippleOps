@@ -1,0 +1,116 @@
+name: Verify RippleOps
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: backend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install backend and forecasting dependencies
+        run: python -m pip install -r backend/requirements-forecast.txt
+      - name: Verify dependency and module imports
+        run: |
+          python -m pip check
+          python -c "import rippleops.main, rippleops.forecast_engine, mlflow"
+      - name: Run database-independent tests
+        run: python -m pytest -q
+      - name: Check dependency advisories
+        continue-on-error: true
+        run: |
+          python -m pip install pip-audit
+          python -m pip_audit --local
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Validate TypeScript and build production assets
+        run: npm run build
+      - name: Check dependency advisories
+        continue-on-error: true
+        run: npm audit --audit-level=high
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_DB: rippleops_ci
+          POSTGRES_USER: rippleops_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U rippleops_ci -d rippleops_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      PYTHONPATH: backend
+      RIPPLEOPS_MODE: demo
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Check Compose configuration
+        env:
+          POSTGRES_PASSWORD: compose_validation_only
+        run: docker compose config --quiet
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Migrate the disposable PostgreSQL database
+        env:
+          RIPPLEOPS_DATABASE_URL: postgresql+psycopg://rippleops_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rippleops_ci
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
+      - name: Smoke-test API against PostgreSQL
+        env:
+          RIPPLEOPS_DATABASE_URL: postgresql+psycopg://rippleops_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rippleops_ci
+        run: |
+          python - <<'PY'
+          from fastapi.testclient import TestClient
+          from rippleops.main import app
+
+          with TestClient(app) as client:
+              for path in ("/api/health", "/api/ready", "/api/data/status", "/api/forecast/results"):
+                  response = client.get(path)
+                  assert response.status_code == 200, (path, response.status_code)
+              assert client.get("/api/forecast/results").json()["products"] == []
+          PY
