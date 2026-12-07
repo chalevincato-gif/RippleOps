@@ -21,7 +21,8 @@ def get_engine() -> Engine:
     settings = get_settings()
     url = settings.database_url
     if not url:
-        raise DatabaseNotConfigured("Set RIPPLEOPS_DATABASE_URL to connect to PostgreSQL.")
+        raise DatabaseNotConfigured("Set RIPPLEOPS_DATABASE_URL to connect to a database. "
+                                    "For prepared SQLite data, use backend/run_local_demo.py.")
     postgres = make_url(url).get_backend_name() == "postgresql"
     connect_args = {"connect_timeout": settings.database_connect_timeout} if postgres else {}
     return create_engine(url, pool_pre_ping=True, pool_timeout=5, connect_args=connect_args,

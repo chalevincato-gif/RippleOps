@@ -9,7 +9,8 @@ const values = {
   gross_revenue: '12345.67', returned_value: '100.00', net_revenue: '12245.67',
   gross_units: 2468, returned_units: 12, net_units: 2456,
 }
-const overview: Overview = { ...values, total_revenue: values.gross_revenue, currency: 'GBP', order_count: 337, product_count: 1, transaction_count: 456 }
+const overview: Overview = { ...values, total_revenue: values.gross_revenue, currency: 'GBP', order_count: 337, product_count: 1,
+  transaction_count: 456, coverage: { start_date: '2011-01-02', end_date: '2011-01-02', active_days: 1 } }
 const products: ProductPage = {
   items: [{ ...values, stock_code: 'B-12', description: 'Ceramic dish', units_per_day: '4.25', revenue_share: '1.0' }],
   total: 1, limit: 20, offset: 0, concentration: { top_10_revenue_share: '1.0' }, distribution: [],
@@ -40,6 +41,10 @@ function mockApi(mode: 'filled' | 'empty' | 'unavailable' = 'filled') {
     if (url.pathname === '/api/capabilities') return Response.json({ mode: 'demo', administrative_actions: false, admin_token_required: false })
     if (url.pathname === '/api/health') return Response.json({ status: 'ok', service: 'rippleops' })
     if (mode === 'unavailable') return new Response(null, { status: 503 })
+    if (url.pathname === '/api/analytics/returns') {
+      const returns = { returned_units: 12, returned_value: '100.00', return_lines: 9, cancelled_lines: 3 }
+      return Response.json({ ...returns, granularity: 'monthly', points: [{ ...returns, period: '2011-01-01' }] })
+    }
     if (url.pathname === '/api/inventory/assumptions') return Response.json({ synthetic: true, currency: 'GBP', assumptions: {} })
     if (url.pathname === '/api/forecast/results') return Response.json({ run: null, products: [] })
     if (url.pathname === '/api/forecast/models') return Response.json([])
@@ -66,6 +71,26 @@ async function render(page = 'overview') {
   history.replaceState(null, '', '#' + page)
   await act(async () => root.render(<App />))
 }
+
+function metricValue(label: string) {
+  return Array.from(host.querySelectorAll('dt'))
+    .find(term => term.firstChild?.textContent?.trim() === label)?.nextElementSibling?.textContent
+}
+
+it('keeps a single active navigation link in sync with hash navigation', async () => {
+  mockApi()
+  await render()
+  for (const page of ['sales', 'forecast', 'inventory', 'models', 'overview']) {
+    await act(async () => {
+      history.replaceState(null, '', '#' + page)
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    const active = host.querySelectorAll('nav a[aria-current="page"]')
+    expect(active).toHaveLength(1)
+    expect(active[0].getAttribute('href')).toBe('#' + page)
+    expect(host.querySelector('h1')?.textContent).toBe(active[0].textContent)
+  }
+})
 
 it('renders historical, validation and future forecast values from the API', async () => {
   const run = { id: 1, model: 'Naive', status: 'completed', finished_at: '2026-12-03',
@@ -127,6 +152,8 @@ describe('analytics dashboard', () => {
     await render('sales')
     expect(host.textContent).toContain('Daily net revenue')
     expect(host.textContent).toContain('Monthly net revenue')
+    expect(metricValue('Return lines')).toBe('9')
+    expect(metricValue('Cancelled lines')).toBe('3')
     const from = host.querySelector<HTMLInputElement>('input[type=date]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(from, '2011-01-01')
@@ -151,10 +178,10 @@ describe('analytics dashboard', () => {
     expect(host.querySelector('[role=alert]')?.textContent).toContain('Sales data is temporarily unavailable.')
   })
 
-  it('loads product demand history and labels inventory quantities unavailable', async () => {
+  it('loads product demand history and explains when a replenishment forecast is missing', async () => {
     const request = mockApi()
     await render('inventory')
-    expect(host.textContent).toContain('Inventory quantities are unavailable')
+    expect(host.textContent).toContain('No forecast available for replenishment')
     expect(host.textContent).toContain('4.25')
     expect(host.textContent).toContain('Monthly demand for B-12')
     expect(request).toHaveBeenCalledWith('/api/analytics/sales?granularity=monthly&stock_code=B-12', { signal: expect.any(AbortSignal) })
@@ -164,6 +191,8 @@ describe('analytics dashboard', () => {
     const request = mockApi()
     await render('models')
     expect(host.textContent).toContain('No evaluation runs yet.')
+    expect(host.textContent).toContain('Read-only demo')
+    expect(host.querySelector('main [role="alert"]')).toBeNull()
     expect(request.mock.calls.every(([path]) => !path.startsWith('/api/analytics'))).toBe(true)
   })
 })
@@ -184,7 +213,7 @@ it('renders measured model metrics and the selected model', async () => {
     return Response.json({ status: 'ok', service: 'rippleops' })
   }))
   await render('models')
-  expect(host.textContent).toContain('Best-performing model Naive')
+  expect(metricValue('Best-performing model')).toBe('Naive')
   expect(host.querySelector('[aria-label="Model comparison"]')?.textContent).toContain('20.00%')
   expect(host.querySelector('[aria-label="Evaluation windows"]')?.textContent).toContain('2011-11-11')
   expect(host.querySelector('[aria-label="Weekly demand evaluation"]')?.textContent).toContain('20.00%')
@@ -221,7 +250,7 @@ it('recalculates the synthetic replenishment when assumed stock changes', async 
   vi.stubGlobal('fetch', request)
   await render('inventory')
   await act(async () => { await vi.advanceTimersByTimeAsync(200) })
-  expect(host.textContent).toContain('Suggested purchase quantity12')
+  expect(metricValue('Suggested purchase quantity')).toBe('12')
   expect(host.querySelector('[aria-label="Simulated inventory scenarios"]')?.textContent).toContain('Base')
   const stock = Array.from(host.querySelectorAll('label')).find(label => label.textContent === 'Current stock (units)')?.querySelector('input')!
   await act(async () => {
@@ -229,5 +258,5 @@ it('recalculates the synthetic replenishment when assumed stock changes', async 
     stock.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await act(async () => { await vi.advanceTimersByTimeAsync(200) })
-  expect(host.textContent).toContain('Suggested purchase quantity7')
+  expect(metricValue('Suggested purchase quantity')).toBe('7')
 })

@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react'
-import { DateFilter, InventoryPanel, OverviewPanel, SalesPanel } from './analytics'
+import { DateFilter, OverviewPanel, SalesPanel } from './analytics'
 import type { DateRange } from './api'
 import { checkHealth } from './health'
 import { EvaluationPanel, ForecastPanel } from './forecast'
-import { InventoryPlanner } from './inventory'
+import { InventoryAnalysis } from './inventory'
+import { Icon, StatusBadge } from './ui'
+import { useApi } from './useApi'
 
 const pages = [
-  ['overview', 'Overview', 'Track historical sales, orders, and top products.'],
-  ['sales', 'Sales analytics', 'Compare revenue and units sold by day and month.'],
-  ['forecast', 'Demand forecasting', 'Review future demand after a forecasting model is trained.'],
-  ['inventory', 'Inventory analysis', 'Review product sales velocity and historical demand.'],
-  ['models', 'Model evaluation', 'Compare forecast performance on held-out time periods.'],
+  ['overview', 'Overview', 'Monitor revenue, orders and product performance across historical sales.'],
+  ['sales', 'Sales analytics', 'Explore revenue, units sold and returns over time.'],
+  ['forecast', 'Demand forecasting', 'Review observed demand and the 28-day outlook for each forecasted product.'],
+  ['inventory', 'Inventory analysis', 'Use product demand to estimate reorder points and compare replenishment scenarios.'],
+  ['models', 'Model evaluation', 'Compare forecasting models against held-out historical demand.'],
 ] as const
 
 type Page = (typeof pages)[number][0]
@@ -22,18 +24,28 @@ function currentPage(): Page {
 export function App() {
   const [page, setPage] = useState(currentPage)
   const [range, setRange] = useState<DateRange>({ start_date: '', end_date: '' })
-  const [health, setHealth] = useState<'Checking API' | 'API online' | 'Data service unavailable' | 'API unavailable'>('Checking API')
+  const [health, setHealth] = useState<'Checking connection' | 'Data connected' | 'Data service unavailable' | 'API unavailable'>('Checking connection')
+  const [navigationOpen, setNavigationOpen] = useState(false)
+  const capability = useApi<{ mode: 'demo' | 'development' }>('/api/capabilities')
 
   useEffect(() => {
-    const navigate = () => setPage(currentPage())
+    const navigate = () => {
+      setPage(currentPage())
+      setNavigationOpen(false)
+      document.documentElement.scrollTop = 0
+    }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
   }, [])
 
   useEffect(() => {
+    document.title = (pages.find(([id]) => id === page)?.[1] ?? 'Overview') + ' | RippleOps'
+  }, [page])
+
+  useEffect(() => {
     const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])
     async function updateConnection() {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])
       try {
         await checkHealth(signal)
       } catch {
@@ -42,39 +54,63 @@ export function App() {
       }
       try {
         const ready = await fetch('/api/ready', { signal })
-        if (!controller.signal.aborted) setHealth(ready.ok ? 'API online' : 'Data service unavailable')
+        if (!controller.signal.aborted) setHealth(ready.ok ? 'Data connected' : 'Data service unavailable')
       } catch {
         if (!controller.signal.aborted) setHealth('Data service unavailable')
       }
     }
     void updateConnection()
-    return () => controller.abort()
+    const refresh = window.setInterval(updateConnection, 30_000)
+    return () => {
+      window.clearInterval(refresh)
+      controller.abort()
+    }
   }, [])
 
-  const section = pages.find(([id]) => id === page)
+  const [, title, description] = pages.find(([id]) => id === page) ?? pages[0]
+  const showDates = page === 'overview' || page === 'sales' || page === 'inventory'
   return (
     <div className="layout">
-      <aside>
-        <a className="brand" href="#overview"><span className="mark" aria-hidden="true">R</span>RippleOps</a>
-        <nav aria-label="Dashboard pages">
+      <a className="skip-link" href="#dashboard-content" onClick={event => {
+        event.preventDefault()
+        document.getElementById('dashboard-content')?.focus()
+      }}>Skip to content</a>
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <a className="brand" href="#overview" onClick={() => setNavigationOpen(false)}>
+            <span className="mark"><Icon name="brand" size={23} /></span>RippleOps
+          </a>
+          <button type="button" className="nav-toggle" aria-label="Dashboard navigation"
+            aria-expanded={navigationOpen} aria-controls="dashboard-navigation"
+            onClick={() => setNavigationOpen(open => !open)}><Icon name="menu" /></button>
+        </div>
+        <nav id="dashboard-navigation" className="sidebar-nav" aria-label="Dashboard pages" data-open={navigationOpen}>
           {pages.map(([id, label]) => (
-            <a key={id} href={'#' + id} aria-current={page === id ? 'page' : undefined}>{label}</a>
+            <a key={id} href={'#' + id} aria-current={page === id ? 'page' : undefined}
+              onClick={() => setNavigationOpen(false)}><Icon name={id} />{label}</a>
           ))}
         </nav>
-        <div className="connection" role="status" data-online={health === 'API online'}>{health}</div>
+        <div className="sidebar-footer">
+          <div className="connection" role="status" data-online={health === 'Data connected'}>{health}</div>
+        </div>
       </aside>
-      <main>
-        <header><div><h1>{section?.[1]}</h1><p>{section?.[2]}</p></div></header>
-        {(page === 'overview' || page === 'sales' || page === 'inventory') && <DateFilter range={range} change={setRange} />}
-        {page === 'overview' && <OverviewPanel range={range} />}
-        {page === 'sales' && <SalesPanel range={range} />}
-        {page === 'inventory' && <>
-          <InventoryPanel key={range.start_date + '/' + range.end_date} range={range} />
-          <InventoryPlanner />
-        </>}
-        {page === 'forecast' && <ForecastPanel />}
-        {page === 'models' && <EvaluationPanel />}
-      </main>
+      <div className="workspace">
+        <div className="workspace-bar">
+          <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={13} /><strong>{title}</strong></div>
+          {capability.status === 'ready' && capability.data.mode === 'demo' && <StatusBadge tone="info">Read-only demo</StatusBadge>}
+        </div>
+        <main id="dashboard-content" tabIndex={-1}>
+          <header className="page-header">
+            <div><h1>{title}</h1><p>{description}</p></div>
+            {showDates && <DateFilter range={range} change={setRange} />}
+          </header>
+          {page === 'overview' && <OverviewPanel range={range} />}
+          {page === 'sales' && <SalesPanel range={range} />}
+          {page === 'inventory' && <InventoryAnalysis range={range} />}
+          {page === 'forecast' && <ForecastPanel />}
+          {page === 'models' && <EvaluationPanel />}
+        </main>
+      </div>
     </div>
   )
 }

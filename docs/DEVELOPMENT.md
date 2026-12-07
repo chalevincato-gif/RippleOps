@@ -1,6 +1,10 @@
 ﻿# Development
 
-Use Python 3.12 in the workspace .venv and Node.js 24 with the checked-in lockfile. Docker is optional. Configure the ignored .env using .env.example and provision a PostgreSQL database and role. Install backend/requirements-forecast.txt to work with forecasting. backend/requirements.txt installs the smaller analytics API environment.
+Use Python 3.12 in the workspace `.venv` and Node.js 24 with the checked-in lockfile. For normal dashboard development against saved data, start the [prepared SQLite demo](DEMO_GUIDE.md). The smaller `backend/requirements.txt` environment serves saved forecasts. Install `backend/requirements-forecast.txt` when running model training or regeneration.
+
+## PostgreSQL and administrative workflows
+
+For direct Uvicorn development, provision PostgreSQL and set `RIPPLEOPS_DATABASE_URL` in the ignored repository-root `.env` based on `.env.example`. Ordinary Uvicorn uses that setting or a process environment override. With the URL unset, the process can serve `/api/health`, while `/api/ready` and data requests return HTTP 503. Use `/api/capabilities` to check the active mode and administrative access.
 
 From the repository root, run these operations independently.
 
@@ -15,5 +19,7 @@ From the repository root, run these operations independently.
 | Start dashboard | `npm.cmd --prefix frontend run dev` |
 
 Set `$env:PYTHONPATH = 'backend'` before the workbook and training commands. Ordinary API startup leaves imports and training to explicit administrative actions.
+
+## Checks
 
 Use `.venv/Scripts/python.exe -m pytest`, `npm.cmd --prefix frontend test`, `npm.cmd --prefix frontend exec -- tsc --noEmit -p frontend/tsconfig.json` and `npm.cmd --prefix frontend run build`. Run `.venv/Scripts/python.exe -m alembic check` against a migrated database. For benchmark repeatability, use the same workbook hash, dependency versions, cutoff settings and cohort size.

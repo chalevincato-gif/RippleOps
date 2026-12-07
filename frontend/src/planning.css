@@ -1,0 +1,338 @@
+.planning-controls .planning-selectors {
+  margin-block: 0.35rem;
+}
+
+.planning-selectors,
+.planning-assumptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 0.85rem;
+  align-items: end;
+}
+
+.planning-selectors {
+  width: min(100%, 50rem);
+}
+
+.planning-selectors label,
+.planning-assumptions label {
+  display: grid;
+  min-width: 0;
+  gap: 0.38rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.planning-selectors select,
+.planning-selectors input,
+.planning-assumptions input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.planning-assumptions {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.planning-reset {
+  margin-top: 0.85rem;
+}
+
+.planning-caption {
+  margin-top: 0.85rem;
+}
+
+.planning-muted,
+.planning-caption {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.planning-warning-value {
+  color: #875113;
+  font-weight: 650;
+}
+
+.planning-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+}
+
+.planning-metrics dd {
+  overflow-wrap: anywhere;
+}
+
+.panel .planning-metrics:last-child {
+  margin-bottom: 0;
+}
+
+.planning-callout {
+  display: grid;
+  gap: 0.24rem;
+  padding: 0.8rem 0.95rem;
+  margin-block: 0.9rem;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 0.375rem;
+  font-size: 0.8125rem;
+}
+
+.planning-callout p {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.demand-chart {
+  --observed-stroke: #59636e;
+  --forecast-stroke: var(--accent);
+  --forecast-range: #c7e7db;
+  min-width: 0;
+}
+
+.planning-chart-header,
+.planning-legend,
+.planning-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.planning-chart-header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 0.75rem;
+  margin-bottom: 1.15rem;
+}
+
+.planning-legend {
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.planning-key {
+  display: inline-block;
+  width: 1.15rem;
+  color: var(--observed-stroke);
+  border-top: 2px solid currentColor;
+}
+
+.planning-key.predicted {
+  color: var(--forecast-stroke);
+  border-top-style: dashed;
+}
+
+.planning-key.interval {
+  height: 0.52rem;
+  border: 0;
+  border-radius: 2px;
+  background: var(--forecast-range);
+}
+
+.planning-plot-layout {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.7rem;
+  --plot-height: clamp(11rem, 21vw, 17rem);
+}
+
+.planning-y-axis,
+.planning-x-axis {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.planning-y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: calc(var(--plot-height) + 1em);
+  line-height: 1;
+  margin-top: -0.5em;
+  text-align: right;
+}
+
+.planning-plot {
+  height: var(--plot-height);
+  position: relative;
+}
+
+.planning-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.planning-x-axis {
+  display: flex;
+  justify-content: space-between;
+  column-gap: 0.25rem;
+  margin-top: 0.65rem;
+}
+
+.planning-x-axis span:only-child {
+  margin-inline: auto;
+}
+
+.planning-gridline,
+.forecast-divider,
+.forecast-guide,
+.planning-series {
+  vector-effect: non-scaling-stroke;
+}
+
+.planning-gridline {
+  stroke: var(--line);
+}
+
+.forecast-zone {
+  fill: var(--accent-soft);
+  opacity: 0.65;
+}
+
+.forecast-divider,
+.forecast-guide {
+  stroke: var(--muted);
+  stroke-dasharray: 4 4;
+  opacity: 0.6;
+}
+
+.forecast-band {
+  fill: var(--forecast-range);
+}
+
+.planning-series {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.planning-series.actual {
+  stroke: var(--observed-stroke);
+}
+
+.planning-series.predicted {
+  stroke: var(--forecast-stroke);
+  stroke-dasharray: 5 4;
+}
+
+.planning-chart-tip {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: grid;
+  gap: 0.15rem;
+  width: max-content;
+  max-width: calc(100% - 1rem);
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.75rem;
+  pointer-events: none;
+}
+
+.planning-chart-tip[data-side="right"] {
+  right: auto;
+  left: 0.5rem;
+}
+
+.planning-details,
+.planning-diagnostics {
+  padding-block: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+
+.planning-details:last-child,
+.planning-diagnostics:last-child {
+  padding-bottom: 0;
+}
+
+.planning-details summary,
+.planning-diagnostics summary {
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.planning-diagnostics > .panel {
+  margin-top: 0.7rem;
+  margin-bottom: 0;
+}
+
+.planning-diagnostics > .metrics {
+  margin-top: 0.7rem;
+}
+
+.planning-score-table {
+  font-variant-numeric: tabular-nums;
+}
+
+.planning-score-scroll {
+  max-height: 24rem;
+}
+
+.planning-score-table thead th {
+  position: sticky;
+  top: 0;
+  background: #f4f7f5;
+  white-space: nowrap;
+}
+
+.planning-score-table tbody th {
+  font-weight: 650;
+}
+
+.planning-score-table [data-winner="true"] {
+  background: var(--accent-soft);
+}
+
+.planning-score-table [data-winner="true"] th > span {
+  margin-inline-start: 0.5rem;
+}
+
+.planning-definitions dl {
+  display: grid;
+  gap: 0.55rem;
+  margin-bottom: 0;
+}
+
+.planning-definitions dl > div {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.planning-definitions dt {
+  font-weight: 650;
+}
+
+.planning-definitions dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+@media (max-width: 520px) {
+  .planning-plot-layout {
+    --plot-height: 10rem;
+    gap: 0.45rem;
+  }
+
+  .planning-x-axis,
+  .planning-y-axis {
+    font-size: 0.6875rem;
+  }
+}

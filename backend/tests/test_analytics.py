@@ -81,13 +81,14 @@ def populated(database, client):
 
 
 def test_overview_distinguishes_lines_orders_and_returns(populated):
+    coverage = {"start_date": "2010-01-30", "end_date": "2010-02-02", "active_days": 2}
     response = populated.get("/api/analytics/overview")
     assert response.status_code == 200
     assert response.json() == {
         "gross_units": 165, "returned_units": 4, "net_units": 161,
         "gross_revenue": "1506.0000", "total_revenue": "1506.0000", "returned_value": "8.0000",
         "net_revenue": "1498.0000", "transaction_count": 3, "order_count": 2,
-        "product_count": 3, "currency": "GBP",
+        "product_count": 3, "currency": "GBP", "coverage": coverage,
     }
 
     response = populated.get("/api/analytics/overview?start_date=2010-02-02&end_date=2010-02-02")
@@ -95,6 +96,7 @@ def test_overview_distinguishes_lines_orders_and_returns(populated):
     assert response.json()["gross_units"] == 3
     assert response.json()["net_units"] == -1
     assert response.json()["order_count"] == 1
+    assert response.json()["coverage"] == coverage
 
 
 def test_sales_groups_months_and_filters_product_history(populated):

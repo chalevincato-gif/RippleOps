@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
 
-from sqlalchemy import Date, cast, distinct, func, select, true
+from sqlalchemy import Date, cast, distinct, func, select, true, type_coerce
 from sqlalchemy.orm import Session
 
 from rippleops.analytics_schemas import (
@@ -18,6 +18,7 @@ from rippleops.analytics_schemas import (
     ReturnMetrics,
     ReturnPoint,
     RevenueConcentration,
+    SalesCoverage,
     SalesFilter,
     SalesHistory,
     SalesMetrics,
@@ -76,19 +77,26 @@ def overview(session: Session, window: DateRange) -> Overview:
             order_count.scalar_subquery().label("order_count"),
         ).where(*_day_filter(window))
     ).mappings().one()
+    first, last, active_days = session.execute(
+        select(func.min(Daily.day), func.max(Daily.day), func.count(distinct(Daily.day)))
+    ).one()
     return Overview(
         **_sales_metrics(row).model_dump(),
         total_revenue=row["gross_revenue"],
         order_count=row["order_count"],
         transaction_count=row["transaction_count"],
         product_count=row["product_count"],
+        coverage=SalesCoverage(start_date=first, end_date=last, active_days=active_days) if active_days else None,
     )
 
 
 def _period_column(session: Session, granularity: Granularity):
+    sqlite = session.get_bind().dialect.name == "sqlite"
     if granularity == "daily":
-        return Daily.day.label("period")
-    if session.get_bind().dialect.name == "sqlite":
+        # Group ISO dates without encouraging a non-covering day-index scan of the full table.
+        day = type_coerce(func.substr(Daily.day, 1, 10), Date) if sqlite else Daily.day
+        return day.label("period")
+    if sqlite:
         return func.substr(Daily.day, 1, 7).label("period")
     return cast(func.date_trunc("month", Daily.day), Date).label("period")
 

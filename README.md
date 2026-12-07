@@ -1,4 +1,4 @@
-# RippleOps
+﻿# RippleOps
 
 RippleOps is a retail analytics and ML engineering portfolio project. It turns the public UCI Online Retail II workbook into a sales dashboard, a reproducible forecasting benchmark, and an interactive replenishment simulator.
 
@@ -12,7 +12,7 @@ The local read-only demo uses historical UCI sales and saved benchmark forecasts
 
 ![RippleOps Overview showing historical sales totals, monthly trend, and top products](docs/screenshots/overview.webp)
 
-[Demand forecast and prediction intervals](docs/screenshots/forecast.webp) ? [Model evaluation](docs/screenshots/evaluation.webp) ? [Synthetic inventory simulation](docs/screenshots/inventory.webp)
+[Sales analytics](docs/screenshots/sales.webp) | [Demand forecast and prediction intervals](docs/screenshots/forecast.webp) ? [Model evaluation](docs/screenshots/evaluation.webp) ? [Synthetic inventory simulation](docs/screenshots/inventory.webp)
 
 ## Architecture
 
@@ -47,23 +47,19 @@ docker compose run --rm api python -m rippleops.cli demo-check
 
 For ordinary startup, run `docker compose up -d` and open http://localhost:8080. The dashboard defaults to read-only demo mode. Persistent volumes retain the database, workbook and local forecast artifacts. Ordinary startup uses the prepared volumes. [Deployment and storage](docs/DEPLOYMENT.md) · [Demo guide](docs/DEMO_GUIDE.md)
 
-### Local development
+### Local development with prepared demo data
 
-Use Python 3.12, Node.js 24 and an existing PostgreSQL instance. Configure `RIPPLEOPS_DATABASE_URL` in the ignored `.env` and use the repository root.
+Use Python 3.12 and Node.js 24. Install dependencies once from the repository root.
 
 ```powershell
 py -3.12 -m venv .venv
-.venv/Scripts/python.exe -m pip install -r backend/requirements-forecast.txt
+.venv/Scripts/python.exe -m pip install -r backend/requirements.txt
 npm.cmd --prefix frontend ci
-.venv/Scripts/python.exe -m alembic upgrade head
-$env:PYTHONPATH = 'backend'
-.venv/Scripts/python.exe -m rippleops.cli download
-.venv/Scripts/python.exe -m rippleops.cli import
-.venv/Scripts/python.exe -m rippleops.train_forecast --limit 100
-.venv/Scripts/python.exe -m uvicorn rippleops.main:app --app-dir backend --reload
 ```
 
-Run `npm.cmd --prefix frontend run dev` in a second terminal and open http://localhost:5173. Local FastAPI exposes OpenAPI at http://localhost:8000/docs. [Development and checks](docs/DEVELOPMENT.md) · [Security and modes](docs/SECURITY.md) · [CI/CD](docs/CI_CD.md)
+Start the API with `.venv/Scripts/python.exe backend/run_local_demo.py`. It opens the existing prepared SQLite data in read-only mode and checks the migrations and saved forecasts before serving. In a second terminal, run `npm.cmd --prefix frontend run dev` and open http://localhost:5173. Local FastAPI exposes OpenAPI at http://127.0.0.1:8000/docs.
+
+Use the [demo guide](docs/DEMO_GUIDE.md) to select a saved database or prepare one for a fresh workspace. For PostgreSQL development, protected operations, and test commands, see [Development](docs/DEVELOPMENT.md), [Security](docs/SECURITY.md), and [CI/CD](docs/CI_CD.md).
 
 ## ML lifecycle and benchmark
 

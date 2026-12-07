@@ -54,12 +54,19 @@ class SalesMetrics(BaseModel):
     net_revenue: Decimal
 
 
+class SalesCoverage(BaseModel):
+    start_date: date
+    end_date: date
+    active_days: int
+
+
 class Overview(SalesMetrics):
     total_revenue: Decimal = Field(description="Gross revenue before returns")
     transaction_count: int = Field(description="Number of qualifying sale lines")
     order_count: int = Field(description="Number of distinct invoices with qualifying sale lines")
     product_count: int = Field(description="Distinct products with qualifying activity")
     currency: Literal["GBP"] = "GBP"
+    coverage: SalesCoverage | None = Field(description="Available sales history before date filtering")
 
 
 class SalesPoint(SalesMetrics):
