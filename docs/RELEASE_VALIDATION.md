@@ -65,3 +65,19 @@ A tiny synthetic workbook was imported twice with idempotence verified. A saved 
 Restart persistence passed: two transaction rows remained before and after database restart. The same warmed SQLAlchemy engine/application pool recovered afterward; readiness and forecast retrieval returned 200. The restart check exited 0. The isolated database remains running with its separate retained volume; existing SQLite/demo data was not changed.
 
 The release commit includes the pre-existing, validated frontend working snapshot and browser harness so a checkout contains the tested suite. Unrelated methodology edits and temporary `.release-validation/` databases, scripts, overrides and environments are excluded.
+
+## Final registry diagnosis and release preparation
+
+Starting Git state: main at `3821f64f91324dc407c7832d628295c063653a7f`. Existing edits in DATA_METHODOLOGY.md, DEVELOPMENT.md and MODEL_METHODOLOGY.md were inspected and preserved outside this follow-up commit. Temporary validation data remains untracked and excluded. Nothing was pushed or publicly deployed.
+
+Engine 29.6.1 responds. Docker reports HTTP and HTTPS proxy `http.docker.internal:3128`, with `hubproxy.docker.internal` excluded. This is the Docker Desktop internal proxy; its presence alone does not establish a proxy defect. Cached images include PostgreSQL and unrelated existing applications, but not Python, Node, Nginx or the Dockerfile frontend required for application builds.
+
+Host DNS returned auth.docker.io A=69.63.176.15 and registry-1.docker.io A=104.244.46.93. A query directed at 1.1.1.1 returned auth A=199.96.58.85 and the same registry answer. DNS answers alone do not prove interception or identify the responsible network component. Interfaces include SSTAP with loopback DNS and WiFi DNS servers; no settings were changed.
+
+Both host HTTPS HEAD probes, to the registry v2 endpoint and the scoped authentication token endpoint, failed to connect within 10 seconds (curl exit 28). A control request to www.docker.com was reset (curl exit 35). Docker manifest inspection for python:3.12-slim-bookworm failed with a registry request timeout while awaiting headers (manifest exit 1). This reproduces the network-access blocker independently of the application build. TLS verification remained enabled. No credentials, proxy settings or Docker global settings were changed.
+
+Application builds were not repeated after these registry probes failed. No application images, image sizes, runtime image configuration or image filesystem secret scan can be certified. Static review confirms the Docker build-context allowlist excludes .env and local data. The existing isolated PostgreSQL container remains healthy on 127.0.0.1:15432. Previously recorded PostgreSQL/API/persistence checks remain valid historical results, not new executions in this session. Full API/Nginx Compose integration, real-data container analytics, forecast retrieval and inventory simulation remain blocked by missing application images.
+
+Added explicit serving and development dependency groups without changing version constraints; requirements.txt remains a compatibility development entry point. Offline installed-environment development/forecast pip dry runs completed, and pip check reported no broken requirements. See [dependency groups](DEPENDENCIES.md). Verified fresh Linux/full-ML locks remain deferred; the existing Windows lock is retained. Backend/frontend/browser suites and the full dataset benchmark were not unnecessarily repeated.
+
+Release status: local application and PostgreSQL validation are documented, but Docker integration is incomplete. Restore authenticated registry access through the existing network/proxy setup before retrying image builds. Do not bypass TLS verification. Follow the README one-time Docker preparation on new volumes, then use ordinary startup on those same prepared volumes.

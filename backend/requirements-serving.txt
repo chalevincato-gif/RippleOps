@@ -1,0 +1,8 @@
+# Runtime API, database, migrations and workbook ingestion (Python 3.12).
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+pydantic-settings>=2.8,<3
+SQLAlchemy>=2.0,<3
+psycopg[binary]>=3.2,<4
+alembic>=1.15,<2
+openpyxl>=3.1,<4
