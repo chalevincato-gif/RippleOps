@@ -1,4 +1,4 @@
-﻿# Deployment
+# Deployment
 
 The default Compose stack runs an unprivileged Nginx frontend, an unprivileged Python API, PostgreSQL 18, and a one-shot Alembic migration service. The API starts after the database is healthy and migration succeeds. Nginx publishes port 8080 on loopback and proxies /api to the private backend. Postgres has no host port. The [SQLite demo launcher](DEMO_GUIDE.md) serves prepared data for local development on loopback. Use PostgreSQL for deployments.
 
@@ -12,3 +12,9 @@ Compose mounts dedicated PostgreSQL, raw workbook and forecast volumes. The raw 
 Keep public access behind an HTTPS reverse proxy with appropriate access controls. Configure `RIPPLEOPS_BIND_ADDRESS` and `RIPPLEOPS_HTTP_PORT` when changing ingress. Existing external database deployments should use separate migration and application roles and grant only the necessary permissions. Compose's bootstrap role is suitable for local setup. Use the same data and artifact paths after recovery so historical database records still match their local models.
 
 This workstation validated Compose configuration without a running Docker daemon. Container build, image size and live startup remain to be verified on an available engine. [FastAPI container guidance](https://fastapi.tiangolo.com/deployment/docker/) · [Docker Compose reference](https://docs.docker.com/compose/)
+
+## Release validation (12 December 2026)
+
+Docker CLI 29.6.1 is installed. A check outside the sandbox selected the desktop-linux context but failed to connect to npipe:////./pipe/dockerDesktopLinuxEngine because the named pipe does not exist. The Docker Desktop Linux daemon is unavailable. Image builds, live PostgreSQL migrations, service health, proxy communication and persistence have therefore not been verified in this release check.
+
+Static inspection confirms that only the frontend port is published (127.0.0.1:8080 by default); PostgreSQL uses an internal network and no host port. Database health gates migrations, and successful migrations gate API startup. For future validation use an isolated project, for example docker compose -p rippleops-release-validation, with a separate HTTP port and fresh project-scoped volumes. Never use down -v or remove existing volumes.

@@ -24,3 +24,13 @@ Start the prepared demo and run `python -m rippleops.cli demo-check` in the API 
 - [ ] Confirm each image matches the prepared run described in its caption. Link only captures that exist.
 
 Use the existing browser or operating system capture tool. Keep chart labels legible at README width. [Capture guidance](DEMO_GUIDE.md#walkthrough-and-screenshot-capture)
+
+## Two-minute product demonstration
+
+| Time | Show and narration |
+| --- | --- |
+| 0:00–0:25 | Overview: “RippleOps helps an analyst explore retail sales, compare demand forecasts and inspect purchasing scenarios. It imported 1,067,371 historical transaction rows from UCI Online Retail II. History ends on 9 December 2011.” |
+| 0:25–0:50 | Forecast: “Choose a product and compare recorded demand, held-out predictions and the 28-day future forecast. The shaded interval communicates uncertainty. These future dates follow the historical workbook, rather than today's calendar.” |
+| 0:50–1:15 | Evaluation: “Eleven candidates were compared using three rolling 28-day holdouts. AutoETS led daily WAPE, reaching 103.21% on 500 products. Being the best candidate still leaves substantial error. TSB led seven-day totals; that is a different evaluation target.” |
+| 1:15–1:40 | Inventory: “Change assumed stock or lead time to see the suggested order and simulated shortages. Stock, supplier conditions and costs are synthetic. This demonstrates decision logic and provides no evidence of real business savings.” |
+| 1:40–2:00 | Architecture: “Python imports and aggregates the workbook. Training logs metrics and artifacts with MLflow. PostgreSQL stores results, FastAPI exposes them and React displays them. The read-only demo uses saved forecasts and blocks administrative writes.” |

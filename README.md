@@ -83,3 +83,7 @@ Open Overview for the historical dataset, Demand forecasting to compare models a
 Daqing Chen, *Online Retail II*, UCI Machine Learning Repository, 2012, licensed CC BY 4.0. The imported historical data spans December 2009 through **December 9, 2011**. The verification forecast extends to January 6, 2012. [UCI dataset and DOI](https://archive.ics.uci.edu/dataset/502/online+retail+ii) · [Data methodology](docs/DATA_METHODOLOGY.md)
 
 Demand is inferred from recorded sales. Current stock, purchasing costs, supplier terms and lead times are synthetic inputs. Forecast uncertainty and simulations show trade-offs and provide no evidence of guaranteed commercial savings. The repository describes a portfolio system with reproducible local benchmarks.
+
+## Fresh checkout prerequisites
+
+A clone contains no prepared SQLite database, workbook or fitted models. The installation commands above install serving dependencies only. For a fresh local demo, additionally install `.venv/Scripts/python.exe -m pip install -r backend/requirements-forecast.txt`, then follow [one-time preparation](docs/DEMO_GUIDE.md#prepare-data-once-when-no-snapshot-is-available). Preparation migrates a new database, downloads and imports the workbook, and trains saved forecasts. Subsequent read-only startup uses the launcher and requires no administrative token. PostgreSQL development setup is documented separately in [Development](docs/DEVELOPMENT.md).

@@ -54,3 +54,26 @@ The workflow installs dependencies on Python 3.12 and Node.js 24, runs backend t
 ### How does RippleOps handle failure and protect the demo?
 
 Liveness verifies the process responds. Readiness checks database connectivity and the Alembic revision. Structured logs record operational signals without exposing credentials, and database requests have bounded timeouts. Demo mode blocks HTTP data import, training, and forecast regeneration. Development requires bearer authentication or the explicit local override. The demo can still serve historical observations and saved forecasts and run simulations from synthetic inputs. [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
+
+## Additional interview questions
+
+### 12. How do Croston and TSB differ?
+Croston separately smooths nonzero demand size and the interval between occurrences; their ratio estimates demand per period. The optimized implementation fits smoothing settings. TSB smooths the probability of demand every period and updates size when demand occurs, so its estimate can decay during long runs of zeros. Neither method observes true demand lost during stockouts.
+
+### 13. How do React and TypeScript integrate with the API?
+React pages request aggregate and forecast JSON through the shared API hook. TypeScript describes expected response shapes; it does not validate a server response at runtime. Vite proxies `/api` locally, and Nginx provides the same route in Compose. Loading, empty, and failed requests need distinct UI states. Browser tests with mocked responses verify the interface; live smoke tests verify the actual integration.
+
+### 14. Why PostgreSQL and SQLAlchemy rather than a workbook at request time?
+The importer pays parsing and validation costs once and materializes daily aggregates. SQLAlchemy builds parameterized queries and manages request sessions; PostgreSQL supplies transactions, indexes, and concurrent readers. Alembic versions schema changes. SQLite supports local demonstrations and tests, but its successful tests do not establish PostgreSQL deployment behavior.
+
+### 15. What does forecast bias add to WAPE?
+Bias is the mean signed prediction error in units per product-day; positive values indicate overforecasting. WAPE sums absolute errors, so it cannot reveal direction. A small overall bias can conceal large positive and negative product errors that offset. Inspect both alongside product-level errors before using forecasts in a replenishment simulation.
+
+## Five-minute technical explanation
+
+- **0:00–0:45 — Problem and boundaries.** RippleOps supports an analyst moving from historical sales to demand comparisons and replenishment scenarios. The public workbook ends on 9 December 2011. Inventory and supplier inputs are synthetic, and this portfolio benchmark provides no evidence of commercial savings.
+- **0:45–1:40 — Data and API.** Stream two workbook sheets, validate source rows, identify the source with SHA-256, import transactionally, and materialize product-day aggregates. Explain repeat-import idempotency and Alembic migration order. PostgreSQL persists results; FastAPI validates requests and SQLAlchemy executes queries. React consumes the API through a shared `/api` route.
+- **1:40–3:00 — Forecasting.** Choose the cohort at the earliest cutoff and evaluate three expanding windows with 28-day holdouts. Compare naive baselines, AutoETS, Croston variants, TSB, and pooled recursive LightGBM. On 500 products AutoETS achieved 103.21% daily WAPE, while TSB achieved 61.28% on seven-day totals. Explain that AutoETS is best relative to tested candidates while absolute daily errors remain substantial. Irregular large orders and sparse series are plausible challenges, not proven causal explanations. Define MAE, RMSE, WAPE, MASE, and signed bias.
+- **3:00–3:45 — Reproducibility and decisions.** MLflow records run settings, metrics and artifacts; the database stores snapshots for dashboard reads. Trusted serialized models support regeneration. The simulator combines lead-time demand and uncertainty with assumed stock, minimum order and budget. It does not observe real inventory outcomes.
+- **3:45–4:30 — Reliability.** Separate liveness, schema readiness and prepared-data checks. Demo mode disables administrative writes. Describe authentication, parameterized SQL, bounded inputs, local artifact trust and private database networking. Training remains a single-process worker rather than a durable distributed queue.
+- **4:30–5:00 — Release and next steps.** Describe Compose migration ordering and persistent volumes, then distinguish defined CI checks from checks actually executed. Reserve an untouched future period, measure PostgreSQL under load, and evaluate inventory decisions with real operational data before claiming readiness for commercial operation.
