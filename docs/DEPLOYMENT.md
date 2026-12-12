@@ -15,6 +15,8 @@ This workstation validated Compose configuration without a running Docker daemon
 
 ## Release validation (12 December 2026)
 
+The Docker-enabled follow-up supersedes the daemon blocker recorded below: Engine 29.6.1 is now available, and Docker data resides on D:. Compose configuration passed. Isolated PostgreSQL 18 passed migrations, schema consistency, nonempty API smoke, persistence and connection recovery after restart. Application image builds were attempted but blocked by Docker Hub EOF/token-request timeouts. Full container startup and Nginx proxy validation are still pending. See [release validation](RELEASE_VALIDATION.md#docker-enabled-follow-up) for actual test results and storage details.
+
 Docker CLI 29.6.1 is installed. A check outside the sandbox selected the desktop-linux context but failed to connect to npipe:////./pipe/dockerDesktopLinuxEngine because the named pipe does not exist. The Docker Desktop Linux daemon is unavailable. Image builds, live PostgreSQL migrations, service health, proxy communication and persistence have therefore not been verified in this release check.
 
 Static inspection confirms that only the frontend port is published (127.0.0.1:8080 by default); PostgreSQL uses an internal network and no host port. Database health gates migrations, and successful migrations gate API startup. For future validation use an isolated project, for example docker compose -p rippleops-release-validation, with a separate HTTP port and fresh project-scoped volumes. Never use down -v or remove existing volumes.

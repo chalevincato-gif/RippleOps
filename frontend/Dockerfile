@@ -5,6 +5,7 @@ COPY frontend/package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
 COPY frontend/src ./src
+COPY frontend/public ./public
 RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1.30-alpine

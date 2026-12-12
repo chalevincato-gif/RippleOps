@@ -1,9 +1,10 @@
 import { useState, type PointerEvent, type ReactNode } from 'react'
 import {
   analyticsUrl, type DateRange, type Granularity, type Overview, type ProductPage,
-  type ReturnAnalysis, type SalesCoverage, type SalesSeries,
+  type ReturnAnalysis, type SalesCoverage, type SalesPoint, type SalesSeries,
 } from './api'
-import { EmptyState, ErrorState, InfoTip, LoadingState, MetricCard, Panel, StatusBadge } from './ui'
+import { aggregateSalesWeeks, dayMilliseconds, fixedMoney, salesAmountScale, salesWeekIndex, salesWeekStart } from './salesPeriods'
+import { EmptyState, ErrorState, Icon, InfoTip, LoadingState, MetricCard, Panel } from './ui'
 import { useApi, type ApiState } from './useApi'
 import './analytics.css'
 
@@ -16,31 +17,48 @@ const shortMoney = new Intl.NumberFormat('en-GB', { style: 'currency', currency:
 const dateLabel = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 const dayTick = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 const monthTick = new Intl.DateTimeFormat('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' })
+const monthLabel = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 const emptyRange = { start_date: '', end_date: '' }
-const dayMilliseconds = 86_400_000
 type SalesMetric = 'net_revenue' | 'gross_units'
 type ProductSort = 'units' | 'revenue'
+type ChartGranularity = Granularity | 'weekly'
+type ChartPoint = { period: string; value: number; sales?: SalesPoint }
 
 const chartMetrics = {
   net_revenue: { label: 'Net revenue', format: money, axis: shortMoney },
   gross_units: { label: 'Gross units sold', format: units, axis: shortUnits },
   returned_value: { label: 'Returned value', format: money, axis: shortMoney },
 }
+const salesAggregations = {
+  daily: { label: 'Daily', description: 'Activity by invoice date.' },
+  weekly: { label: 'Weekly', description: 'Weeks start on Monday and include dates in the reporting period.' },
+  monthly: { label: 'Monthly', description: 'Activity by invoice month.' },
+} satisfies Record<ChartGranularity, { label: string; description: string }>
 
 export function DateFilter({ range, change }: { range: DateRange; change: (range: DateRange) => void }) {
   const [draft, setDraft] = useState(range)
+  const start = range.start_date && dateLabel.format(new Date(range.start_date))
+  const end = range.end_date && dateLabel.format(new Date(range.end_date))
+  const applied = start && end ? dateRangeLabel(range.start_date, range.end_date)
+    : start ? 'From ' + start : end ? 'Through ' + end : 'All available dates'
   return (
-    <form className="filters date-filter" aria-label="Sales date range" onSubmit={event => {
+    <form className="date-filter" aria-label="Sales date range" onSubmit={event => {
       event.preventDefault()
       change(draft)
     }}>
-      <label>Start date<input type="date" value={draft.start_date} max={draft.end_date || undefined}
-        onChange={event => setDraft({ ...draft, start_date: event.target.value })} /></label>
-      <label>End date<input type="date" value={draft.end_date} min={draft.start_date || undefined}
-        onChange={event => setDraft({ ...draft, end_date: event.target.value })} /></label>
-      <button type="submit">Apply dates</button>
-      <button type="button" disabled={!draft.start_date && !draft.end_date && !range.start_date && !range.end_date}
-        onClick={() => { setDraft(emptyRange); change(emptyRange) }}>Clear dates</button>
+      <div className="date-filter-period">
+        <span>Reporting period</span>
+        <strong>{applied}</strong>
+      </div>
+      <div className="filters date-filter-controls">
+        <label>Start date<input type="date" value={draft.start_date} max={draft.end_date || undefined}
+          onChange={event => setDraft({ ...draft, start_date: event.target.value })} /></label>
+        <label>End date<input type="date" value={draft.end_date} min={draft.start_date || undefined}
+          onChange={event => setDraft({ ...draft, end_date: event.target.value })} /></label>
+        <button type="submit">Apply dates</button>
+        <button type="button" disabled={!draft.start_date && !draft.end_date && !range.start_date && !range.end_date}
+          onClick={() => { setDraft(emptyRange); change(emptyRange) }}>Clear dates</button>
+      </div>
     </form>
   )
 }
@@ -57,19 +75,57 @@ function NoSales() {
     description="Choose dates within the imported history or clear the dates to see all available activity." /></Panel>
 }
 
-function periodIndex(period: string, granularity: Granularity) {
+function periodIndex(period: string, granularity: ChartGranularity) {
   if (granularity === 'daily') return Date.parse(period) / dayMilliseconds
+  if (granularity === 'weekly') return salesWeekIndex(period)
   const [year, month] = period.split('-').map(Number)
   return year * 12 + month - 1
 }
 
-function periodDate(index: number, granularity: Granularity) {
+function periodDate(index: number, granularity: ChartGranularity) {
   if (granularity === 'daily') return new Date(index * dayMilliseconds)
+  if (granularity === 'weekly') return salesWeekStart(index)
   return new Date(Date.UTC(Math.floor(index / 12), index % 12, 1))
+}
+
+function chartPeriodLabel(period: string, granularity: ChartGranularity) {
+  const date = new Date(period)
+  if (granularity === 'monthly') return monthLabel.format(date)
+  return (granularity === 'weekly' ? 'Week of ' : '') + dateLabel.format(date)
 }
 
 function dateRangeLabel(start: string, end: string) {
   return dateLabel.formatRange(new Date(start), new Date(end))
+}
+
+function monthEnd(period: string) {
+  const next = periodDate(periodIndex(period, 'monthly') + 1, 'monthly')
+  return new Date(next.getTime() - dayMilliseconds).toISOString().slice(0, 10)
+}
+
+function partialMonthLabels(range: DateRange, coverage: SalesCoverage) {
+  const start = range.start_date > coverage.start_date ? range.start_date : coverage.start_date
+  const end = range.end_date && range.end_date < coverage.end_date ? range.end_date : coverage.end_date
+  if (start > end) return []
+
+  const boundaries = [...new Set([periodIndex(start, 'monthly'), periodIndex(end, 'monthly')])]
+  return boundaries.flatMap(month => {
+    const first = periodDate(month, 'monthly').toISOString().slice(0, 10)
+    const last = new Date(periodDate(month + 1, 'monthly').getTime() - dayMilliseconds).toISOString().slice(0, 10)
+    return start > first || end < last
+      ? [dateRangeLabel(start > first ? start : first, end < last ? end : last)]
+      : []
+  })
+}
+
+function completeMonthPair(points: SalesPoint[], range: DateRange, coverage: SalesCoverage) {
+  const start = range.start_date > coverage.start_date ? range.start_date : coverage.start_date
+  const end = range.end_date && range.end_date < coverage.end_date ? range.end_date : coverage.end_date
+  const complete = points.filter(point => point.period >= start && monthEnd(point.period) <= end)
+  for (let index = complete.length - 1; index > 0; index--) {
+    const [prior, current] = [complete[index - 1], complete[index]]
+    if (periodIndex(current.period, 'monthly') === periodIndex(prior.period, 'monthly') + 1) return { prior, current }
+  }
 }
 
 function axisBounds(values: number[]) {
@@ -83,14 +139,18 @@ function axisBounds(values: number[]) {
   return { min, max, ticks: Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => max - i * step) }
 }
 
-function PeriodChart({ title, granularity, points, metric, area = false }: {
+function PeriodChart({ title, granularity, points, metric, area = false, note, explore = false }: {
   title: string
-  granularity: Granularity
-  points: { period: string; value: number }[]
+  granularity: ChartGranularity
+  points: ChartPoint[]
   metric: keyof typeof chartMetrics
   area?: boolean
+  note?: string
+  explore?: boolean
 }) {
   const [hover, setHover] = useState<number>()
+  const [keyboard, setKeyboard] = useState<number>()
+  const [inspected, setInspected] = useState('')
   const { axis, format, label } = chartMetrics[metric]
   if (!points.length) return <EmptyState title="No activity in this period." description={'There are no ' + label.toLowerCase() + ' records for these dates.'} />
 
@@ -102,8 +162,9 @@ function PeriodChart({ title, granularity, points, metric, area = false }: {
   const y = (value: number) => (max - value) / (max - min) * 240
   const baseline = y(0)
   const positions = points.map(point => ({ ...point, index: periodIndex(point.period, granularity) }))
-  const selected = positions.find(point => point.index === hover)
-  const thisPeriod = granularity === 'daily' ? dayTick : monthTick
+  const selected = positions.find(point => point.index === (hover ?? keyboard)) ??
+    positions.find(point => point.period === inspected)
+  const thisPeriod = granularity === 'monthly' ? monthTick : dayTick
   const tickCount = Math.min(slots, 6)
   const tickIndices = Array.from({ length: tickCount }, (_, i) => first + Math.round(i * (slots - 1) / Math.max(1, tickCount - 1)))
   const barWidth = Math.min(76, 700 / slots)
@@ -112,6 +173,16 @@ function PeriodChart({ title, granularity, points, metric, area = false }: {
     if (index === 0 || point.index > positions[index - 1].index + 1) segments.push([])
     segments[segments.length - 1].push(point)
   })
+  const inspectRevenue = explore && metric === 'net_revenue'
+  const peak = inspectRevenue ? points.reduce((highest, point) => point.value > highest.value ? point : highest) : undefined
+  const negatives = inspectRevenue ? points.filter(point => point.value < 0) : []
+  const selectedDate = selected ? chartPeriodLabel(selected.period, granularity) : ''
+  const tooltipMetrics = selected?.sales ? [
+    ['Net revenue', money.format(Number(selected.sales.net_revenue))],
+    ['Units sold', units.format(selected.sales.gross_units)],
+    ['Returned units', units.format(selected.sales.returned_units)],
+    ['Returned value', money.format(Number(selected.sales.returned_value))],
+  ] : selected ? [[label, format.format(selected.value)]] : []
 
   function pointAtPointer(event: PointerEvent<SVGSVGElement>) {
     const plot = event.currentTarget.getBoundingClientRect()
@@ -127,7 +198,24 @@ function PeriodChart({ title, granularity, points, metric, area = false }: {
       <div className="sales-chart-axis" aria-hidden="true">
         {ticks.map(tick => <span key={tick} style={{ top: y(tick) / 2.4 + '%' }}>{axis.format(tick)}</span>)}
       </div>
-      <div className="sales-chart-plot">
+      <div className="sales-chart-plot" role="group" aria-label={title + ' chart'} tabIndex={0}
+        aria-description="Use the arrow keys to inspect recorded periods. Home and End jump to the first and last."
+        onFocus={() => { setHover(undefined); setKeyboard(selected?.index ?? first) }}
+        onBlur={() => { setKeyboard(undefined); setHover(undefined) }}
+        onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape'].includes(event.key)) return
+          event.preventDefault()
+          setHover(undefined)
+          if (event.key === 'Escape') {
+            setKeyboard(undefined)
+            setInspected('')
+            return
+          }
+          const active = Math.max(0, positions.findIndex(point => point.index === selected?.index))
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? positions.length - 1
+            : Math.max(0, Math.min(positions.length - 1, active + (event.key === 'ArrowLeft' ? -1 : 1)))
+          setKeyboard(positions[next].index)
+        }}>
         <svg viewBox="0 0 1000 240" preserveAspectRatio="none" aria-hidden="true"
           onPointerMove={pointAtPointer} onPointerDown={pointAtPointer} onPointerLeave={() => setHover(undefined)}>
           {ticks.map(tick => <line key={tick} className="plot-gridline" data-baseline={tick === 0}
@@ -146,11 +234,16 @@ function PeriodChart({ title, granularity, points, metric, area = false }: {
             width={barWidth} height={Math.abs(baseline - y(point.value))} />)}
           {selected && <line className="plot-cursor" x1={x(selected.index)} x2={x(selected.index)} y1="0" y2="240" />}
         </svg>
-        {selected && <div className="sales-chart-tooltip" aria-hidden="true"
-          style={{ left: Math.min(76, Math.max(22, x(selected.index) / 10)) + '%' }}>
-          <span>{granularity === 'daily' ? dateLabel.format(new Date(selected.period)) : monthTick.format(new Date(selected.period))}</span>
-          <strong>{format.format(selected.value)}</strong>
+        {area && selected && <span className="plot-marker" aria-hidden="true"
+          style={{ left: x(selected.index) / 10 + '%', top: y(selected.value) / 2.4 + '%' }} />}
+        {selected && <div className="sales-chart-tooltip" data-side={x(selected.index) > 500 ? 'start' : 'end'}>
+          <strong>{selectedDate}</strong>
+          <dl>{tooltipMetrics.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
         </div>}
+        <span className="chart-announcement" aria-live="polite">
+          {selected && hover === undefined && (keyboard !== undefined || inspected)
+            ? [selectedDate, ...tooltipMetrics.map(([name, value]) => name + ' ' + value)].join('. ') : ''}
+        </span>
       </div>
       <div className="sales-chart-dates" aria-hidden="true">
         {tickIndices.map(index => <span key={index} style={{ left: 'clamp(20px, ' + x(index) / 10 + '%, calc(100% - 20px))' }}>
@@ -158,36 +251,54 @@ function PeriodChart({ title, granularity, points, metric, area = false }: {
         </span>)}
       </div>
     </div>
-    <details className="sales-chart-data">
-      <summary>View chart data</summary>
-      <div className="table-wrap"><table aria-label={title}>
-        <thead><tr><th scope="col">Period starting</th><th scope="col">{label}</th></tr></thead>
-        <tbody>{points.map(point => <tr key={point.period}><th scope="row">{point.period}</th><td>{format.format(point.value)}</td></tr>)}</tbody>
-      </table></div>
-    </details>
+    {peak && <div className="chart-inspection">
+      <label className="analytics-select">Inspect revenue period
+        <select value={inspected} onChange={event => { setHover(undefined); setInspected(event.target.value) }}>
+          <option value="">Choose a period</option>
+          <option value={peak.period}>Highest net revenue · {chartPeriodLabel(peak.period, granularity)} · {money.format(peak.value)}</option>
+          {negatives.filter(point => point.period !== peak.period).map(point =>
+            <option key={point.period} value={point.period}>
+              {chartPeriodLabel(point.period, granularity)} · {money.format(point.value)}
+            </option>)}
+        </select>
+      </label>
+      {negatives.length > 0 && <span>{units.format(negatives.length)} {negatives.length === 1 ? 'period' : 'periods'} below zero</span>}
+    </div>}
+    <div className="sales-chart-footer">
+      {note && <p className="sales-chart-note">{note}</p>}
+      <details className="sales-chart-data">
+        <summary>View chart data</summary>
+        <div className="table-wrap" tabIndex={0} role="region" aria-label={title + ' data'}><table aria-label={title}>
+          <thead><tr><th scope="col">Period starting</th><th scope="col">{label}</th></tr></thead>
+          <tbody>{points.map(point => <tr key={point.period}><th scope="row">{point.period}</th><td>{format.format(point.value)}</td></tr>)}</tbody>
+        </table></div>
+      </details>
+    </div>
   </>
 }
 
-function Trend({ title, subtitle, series, metric, area, action }: {
-  title: string; subtitle?: string; series: SalesSeries; metric: SalesMetric; area?: boolean; action?: ReactNode
+function Trend({ title, subtitle, series, metric, area }: {
+  title: string; subtitle?: string; series: SalesSeries; metric: SalesMetric; area?: boolean
 }) {
-  return <Panel title={title} subtitle={subtitle} action={action} className="sales-trend-panel">
+  return <Panel title={title} subtitle={subtitle} className="sales-trend-panel">
     <PeriodChart title={title} granularity={series.granularity} metric={metric} area={area}
       points={series.points.map(point => ({ period: point.period, value: Number(point[metric]) }))} />
   </Panel>
 }
 
-function ProductTable({ title, products, showVelocity, pick, selected }: {
-  title: string; products: ProductPage; showVelocity?: boolean; pick?: (code: string) => void; selected?: string
+function ProductTable({ title, products, showVelocity, pick, selected, sort }: {
+  title: string; products: ProductPage; showVelocity?: boolean; pick?: (code: string) => void; selected?: string; sort?: ProductSort
 }) {
   if (!products.items.length) return <EmptyState title="No ranked products"
     description="The selected dates have no qualifying product activity." />
 
-  return <div className="table-wrap">
-    <table aria-label={title} className="product-ranking">
+  return <div className="table-wrap" tabIndex={0} role="region" aria-label={title + ' table'}>
+    <table aria-label={title} className="product-ranking" data-rank-by={sort}>
       <thead><tr>
         <th scope="col" className="rank-cell">Rank</th><th scope="col">Product</th>
-        <th scope="col">Gross units sold</th><th scope="col">Gross revenue</th><th scope="col">Returned units</th>
+        <th scope="col" aria-sort={sort === 'units' ? 'descending' : undefined}>Gross units sold</th>
+        <th scope="col" aria-sort={sort === 'revenue' ? 'descending' : undefined}>Gross revenue</th>
+        <th scope="col">Returned units</th>
         {showVelocity && <th scope="col">Units per day</th>}
       </tr></thead>
       <tbody>{products.items.map((product, index) => (
@@ -208,20 +319,27 @@ function ProductTable({ title, products, showVelocity, pick, selected }: {
   </div>
 }
 
-function RankedProducts({ range, showVelocity = false }: { range: DateRange; showVelocity?: boolean }) {
+function useProductRanking(range: DateRange, limit: number) {
   const [sort, setSort] = useState<ProductSort>('units')
   const [refresh, setRefresh] = useState(0)
-  const products = useApi<ProductPage>(analyticsUrl('products', { ...range, sort, limit: showVelocity ? 10 : 5 }), refresh)
+  const products = useApi<ProductPage>(analyticsUrl('products', { ...range, sort, limit }), refresh)
+  return { sort, setSort, products, retry: () => setRefresh(value => value + 1) }
+}
+
+function RankedProducts({ ranking, showVelocity = false }: {
+  ranking: ReturnType<typeof useProductRanking>; showVelocity?: boolean
+}) {
+  const { sort, setSort, products, retry } = ranking
   const title = showVelocity ? 'Product rankings and sales velocity' : 'Top products'
-  return <Panel title={title} subtitle={showVelocity ? 'Units per day averages gross units sold over the covered calendar days.' : 'Leading products for the selected dates.'}
+  return <Panel title={title} className="rankings-panel" subtitle={showVelocity ? 'Units per day averages gross units sold over the covered calendar days.' : undefined}
     action={<label className="analytics-select"><span>Rank by</span>
       <select value={sort} onChange={event => setSort(event.target.value === 'revenue' ? 'revenue' : 'units')}>
         <option value="units">Units sold</option><option value="revenue">Gross revenue</option>
       </select>
     </label>}>
     {products.status === 'ready'
-      ? <ProductTable title={title} products={products.data} showVelocity={showVelocity} />
-      : <RequestState request={products} service="Product rankings" label="Loading product rankings" retry={() => setRefresh(refresh + 1)} />}
+      ? <ProductTable title={title} products={products.data} showVelocity={showVelocity} sort={sort} />
+      : <RequestState request={products} service="Product rankings" label="Loading product rankings" retry={retry} />}
   </Panel>
 }
 
@@ -261,13 +379,126 @@ function OverviewMetrics({ totals, comparison }: { totals: Overview; comparison?
   </dl>
 }
 
-function ComparedOverview({ totals, comparisonRange }: { totals: Overview; comparisonRange: DateRange }) {
+type ExecutiveProps = {
+  totals: Overview
+  range: DateRange
+  sales?: SalesSeries
+  ranking: ReturnType<typeof useProductRanking>
+}
+
+function changeLabel(current: number, prior: number, formatter: Intl.NumberFormat) {
+  const change = Number((current - prior).toFixed(4))
+  if (change === 0) return 'No change'
+  return formatter.format(Math.abs(change)) + (change > 0 ? ' higher' : ' lower')
+}
+
+function OrdersInsight({ count, comparison, status }: {
+  count: number; comparison?: number; status?: 'loading' | 'error'
+}) {
+  return <div><dt>Orders in selected dates</dt>
+    <dd>{comparison !== undefined ? changeLabel(count, comparison, units) + ' vs prior period'
+      : units.format(count) + ' distinct sales invoices in this selection'}
+      {status === 'loading' && <small role="status">Loading monthly order comparison…</small>}
+      {status === 'error' && <small>Monthly order comparison unavailable</small>}
+    </dd></div>
+}
+
+function MonthlyOrdersInsight({ pair, total }: {
+  pair: NonNullable<ReturnType<typeof completeMonthPair>>; total: number
+}) {
+  const prior = useApi<Overview>(analyticsUrl('overview', {
+    start_date: pair.prior.period, end_date: monthEnd(pair.prior.period),
+  }))
+  const current = useApi<Overview>(analyticsUrl('overview', {
+    start_date: pair.current.period, end_date: monthEnd(pair.current.period),
+  }))
+  if (prior.status !== 'ready' || current.status !== 'ready') {
+    return <OrdersInsight count={total} status={prior.status === 'error' || current.status === 'error' ? 'error' : 'loading'} />
+  }
+  return <div><dt>Orders in compared months</dt>
+    <dd>{changeLabel(current.data.order_count, prior.data.order_count, units)}
+      <small>{units.format(current.data.order_count)} vs {units.format(prior.data.order_count)} orders</small>
+    </dd></div>
+}
+
+type ProductInsightWindow = DateRange & { currentStart: string; granularity: Granularity }
+
+function ProductChange({ stockCode, sort, window }: {
+  stockCode: string; sort: ProductSort; window: ProductInsightWindow
+}) {
+  const { currentStart, ...query } = window
+  const series = useApi<SalesSeries>(analyticsUrl('sales', { ...query, stock_code: stockCode }))
+  if (series.status === 'loading') return <small role="status">Loading product comparison…</small>
+  if (series.status === 'error') return <small>Product comparison unavailable</small>
+  let prior = 0
+  let current = 0
+  for (const point of series.data.points) {
+    const value = sort === 'units' ? point.gross_units : fixedMoney(point.gross_revenue)
+    if (point.period < currentStart) prior += value
+    else current += value
+  }
+  const compared = sort === 'units' ? changeLabel(current, prior, units)
+    : changeLabel(current / salesAmountScale, prior / salesAmountScale, money)
+  return <small>{sort === 'units' ? 'Units sold' : 'Gross revenue'} in compared periods: {compared}</small>
+}
+
+function BusinessInsights({ totals, range, sales, ranking, comparison, comparisonRange }: ExecutiveProps & {
+  comparison?: Overview
+  comparisonRange?: DateRange
+}) {
+  const pair = sales && totals.coverage ? completeMonthPair(sales.points, range, totals.coverage) : undefined
+  const current = comparison ? totals : pair?.current
+  const prior = comparison ?? pair?.prior
+  const context = comparison && comparisonRange
+    ? 'Selected dates vs ' + dateRangeLabel(comparisonRange.start_date, comparisonRange.end_date)
+    : pair ? monthLabel.format(new Date(pair.current.period)) + ' vs ' + monthLabel.format(new Date(pair.prior.period)) : undefined
+  const leader = ranking.products.status === 'ready' ? ranking.products.data.items[0] : undefined
+  let productWindow: ProductInsightWindow | undefined
+  if (comparison && comparisonRange && totals.coverage) {
+    productWindow = {
+      start_date: comparisonRange.start_date, end_date: range.end_date || totals.coverage.end_date,
+      currentStart: range.start_date || totals.coverage.start_date, granularity: 'daily',
+    }
+  } else if (pair && !comparisonRange) {
+    productWindow = {
+      start_date: pair.prior.period, end_date: monthEnd(pair.current.period),
+      currentStart: pair.current.period, granularity: 'monthly',
+    }
+  }
+
+  return <section className="business-insights" aria-label="Business insights">
+    <div className="business-insights-heading">
+      <h3>Business insights</h3>{context && <p>Compared periods · {context}</p>}
+    </div>
+    <dl>
+      <div><dt>Net revenue</dt>
+        <dd>{current && prior
+          ? changeLabel(Number(current.net_revenue), Number(prior.net_revenue), money)
+          : 'No comparable revenue period'}</dd></div>
+      <div><dt>Returns booked</dt>
+        <dd>{current && prior
+          ? changeLabel(Number(current.returned_value), Number(prior.returned_value), money)
+          : money.format(Number(totals.returned_value)) + ' in this selection'}</dd></div>
+      {pair && !comparisonRange ? <MonthlyOrdersInsight pair={pair} total={totals.order_count} />
+        : <OrdersInsight count={totals.order_count} comparison={comparison?.order_count} />}
+      <div><dt>{ranking.sort === 'units' ? 'Top product by units' : 'Top product by revenue'}</dt>
+        <dd>{leader ? <>{leader.description || leader.stock_code}
+          <small>{ranking.sort === 'units' ? units.format(leader.gross_units) + ' units' : money.format(Number(leader.gross_revenue))} in selected dates</small>
+          {productWindow && <ProductChange stockCode={leader.stock_code} sort={ranking.sort} window={productWindow} />}</>
+          : ranking.products.status === 'loading' ? 'Loading ranking…' : 'No product ranking available'}</dd></div>
+    </dl>
+  </section>
+}
+
+function ComparedOverview({ comparisonRange, ...overview }: ExecutiveProps & { comparisonRange: DateRange }) {
   const previous = useApi<Overview>(analyticsUrl('overview', comparisonRange))
+  const comparison = previous.status === 'ready' ? previous.data : undefined
   return <>
-    <OverviewMetrics totals={totals} comparison={previous.status === 'ready' ? previous.data : undefined} />
-    {previous.status === 'ready'
+    <OverviewMetrics totals={overview.totals} comparison={comparison} />
+    {comparison
       ? <p className="comparison-window">Prior period · {dateRangeLabel(comparisonRange.start_date, comparisonRange.end_date)}. Percentage comparisons require a positive prior value.</p>
       : previous.status === 'error' && <p className="comparison-window">The prior period could not be loaded.</p>}
+    <BusinessInsights {...overview} comparison={comparison} comparisonRange={comparisonRange} />
   </>
 }
 
@@ -279,21 +510,24 @@ function CoveragePanel({ request, range, sales, retry }: {
   const selectedStart = coverage && range.start_date && range.start_date > coverage.start_date ? range.start_date : coverage?.start_date
   const selectedEnd = coverage && range.end_date && range.end_date < coverage.end_date ? range.end_date : coverage?.end_date
   const validSelection = selectedStart && selectedEnd && selectedStart <= selectedEnd
+  const incompleteFinalMonth = coverage && coverage.end_date < monthEnd(coverage.end_date)
 
-  return <Panel title="Data coverage" className="coverage-panel">
+  return <Panel title="Data coverage" className="coverage-panel" subtitle="Historical records">
     {request.status !== 'ready'
       ? <RequestState request={request} service="Historical coverage" retry={retry} label="Loading historical coverage" />
       : coverage ? <>
-        <div className="coverage-source"><StatusBadge tone="neutral">Historical transactions</StatusBadge></div>
         <dl className="coverage-list">
           <div><dt>Available history</dt><dd>{dateRangeLabel(coverage.start_date, coverage.end_date)}</dd></div>
           <div><dt>Days with recorded activity</dt><dd>{units.format(coverage.active_days)}</dd></div>
           {validSelection && (range.start_date || range.end_date) &&
             <div><dt>Covered selection</dt><dd>{dateRangeLabel(selectedStart, selectedEnd)}</dd></div>}
         </dl>
+        {incompleteFinalMonth && <p className="coverage-cutoff">
+          {monthLabel.format(new Date(coverage.end_date))} is incomplete. The historical dataset ends on {dateLabel.format(new Date(coverage.end_date))}.
+        </p>}
       </> : <EmptyState title="Sales history is empty" description="The analytics service has no imported transactions." />}
     {recent.length > 0 && <>
-      <h3>Recent months</h3>
+      <h3>Net revenue by recorded month</h3>
       <dl className="recent-sales" aria-label="Recent historical net revenue">
         {recent.map(point => <div key={point.period}><dt>{monthTick.format(new Date(point.period))}</dt>
           <dd>{money.format(Number(point.net_revenue))}</dd></div>)}
@@ -307,8 +541,13 @@ export function OverviewPanel({ range }: { range: DateRange }) {
   const retry = () => setRefresh(refresh + 1)
   const overview = useApi<Overview>(analyticsUrl('overview', range), refresh)
   const sales = useApi<SalesSeries>(analyticsUrl('sales', { ...range, granularity: 'monthly' }), refresh)
+  const ranking = useProductRanking(range, 5)
   const coverage = overview.status === 'ready' ? overview.data.coverage : null
   const comparisonRange = previousWindow(range, coverage)
+  const partialMonths = coverage ? partialMonthLabels(range, coverage) : []
+  const executive = overview.status === 'ready'
+    ? { totals: overview.data, range, sales: sales.status === 'ready' ? sales.data : undefined, ranking }
+    : undefined
 
   if (overview.status === 'error' && sales.status === 'error') {
     return <RequestState request={overview} service="Sales overview" retry={retry} />
@@ -319,16 +558,27 @@ export function OverviewPanel({ range }: { range: DateRange }) {
   </>
 
   return <>
-    {overview.status === 'ready'
-      ? comparisonRange ? <ComparedOverview totals={overview.data} comparisonRange={comparisonRange} /> : <OverviewMetrics totals={overview.data} />
-      : <RequestState request={overview} service="Sales overview" retry={retry} />}
+    <section className="panel executive-summary" aria-label="Sales performance">
+      <h2>Sales performance</h2>
+      {executive
+        ? comparisonRange ? <ComparedOverview {...executive} comparisonRange={comparisonRange} /> : <>
+          <OverviewMetrics totals={executive.totals} />
+          <BusinessInsights {...executive} />
+        </>
+        : <RequestState request={overview} service="Sales overview" retry={retry} />}
+    </section>
     <div className="analytics-grid overview-grid">
-      {sales.status === 'ready'
-        ? <Trend title="Monthly sales trend" subtitle="Net revenue by invoice month, including returns." series={sales.data} metric="net_revenue" area />
-        : <RequestState request={sales} service="Monthly sales trend" retry={retry} label="Loading monthly sales trend" />}
+      <Panel title="Monthly sales trend" className="overview-report"
+        action={<a className="report-link" href="#sales">Sales report <Icon name="chevron" size={14} /></a>}>
+        {sales.status === 'ready'
+          ? <PeriodChart title="Monthly sales trend" granularity={sales.data.granularity} metric="net_revenue" area
+              note={partialMonths.length ? 'Partial month coverage: ' + partialMonths.join(', ') : undefined}
+              points={sales.data.points.map(point => ({ period: point.period, value: Number(point.net_revenue) }))} />
+          : <RequestState request={sales} service="Monthly sales trend" retry={retry} label="Loading monthly sales trend" />}
+      </Panel>
       <CoveragePanel request={overview} range={range} sales={sales.status === 'ready' ? sales.data : undefined} retry={retry} />
     </div>
-    <RankedProducts range={range} />
+    <RankedProducts ranking={ranking} />
   </>
 }
 
@@ -358,12 +608,19 @@ export function SalesPanel({ range }: { range: DateRange }) {
   const overview = useApi<Overview>(analyticsUrl('overview', range), refresh)
   const daily = useApi<SalesSeries>(analyticsUrl('sales', { ...range, granularity: 'daily' }), refresh)
   const monthly = useApi<SalesSeries>(analyticsUrl('sales', { ...range, granularity: 'monthly' }), refresh)
+  const ranking = useProductRanking(range, 10)
   const [metric, setMetric] = useState<SalesMetric>('net_revenue')
+  const [aggregation, setAggregation] = useState<ChartGranularity>('daily')
   const label = chartMetrics[metric].label.toLowerCase()
   if (overview.status === 'error' && daily.status === 'error' && monthly.status === 'error') {
     return <RequestState request={overview} service="Sales analytics" retry={retry} />
   }
-  if (daily.status === 'ready' && !daily.data.points.length) return <NoSales />
+  if (daily.status === 'ready' && monthly.status === 'ready' && !daily.data.points.length && !monthly.data.points.length) return <NoSales />
+  const trend = aggregation === 'monthly' ? monthly : daily
+  const chartTitle = salesAggregations[aggregation].label + ' ' + label
+  const chartPoints = trend.status === 'ready'
+    ? (aggregation === 'weekly' ? aggregateSalesWeeks(trend.data.points) : trend.data.points)
+    : []
 
   return <>
     {overview.status === 'ready' ? <dl className="metrics sales-metrics">
@@ -377,21 +634,31 @@ export function SalesPanel({ range }: { range: DateRange }) {
         description="Count of qualifying sale lines. A single order can contain multiple sale lines."
         note={units.format(overview.data.order_count) + ' orders'} />
     </dl> : <RequestState request={overview} service="Sales totals" retry={retry} />}
-    {daily.status === 'ready'
-      ? <Trend title={'Daily ' + label} subtitle="Activity by invoice date." series={daily.data} metric={metric}
-          action={<label className="analytics-select"><span>Chart metric</span>
+    <Panel title={chartTitle} subtitle={salesAggregations[aggregation].description} className="sales-trend-panel daily-sales-panel"
+      action={<div className="sales-chart-controls">
+        <label className="analytics-select">Chart aggregation
+          <select value={aggregation} onChange={event => setAggregation(event.target.value as ChartGranularity)}>
+            <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+          </select>
+        </label>
+        <label className="analytics-select"><span>Chart metric</span>
             <select value={metric} onChange={event => setMetric(event.target.value === 'gross_units' ? 'gross_units' : 'net_revenue')}>
               <option value="net_revenue">Net revenue</option><option value="gross_units">Gross units sold</option>
             </select>
-          </label>} />
-      : <RequestState request={daily} service="Daily sales analytics" retry={retry} label="Loading daily sales trend" />}
-    <div className="analytics-grid sales-detail-grid">
-      {monthly.status === 'ready'
+        </label>
+      </div>}>
+      {trend.status === 'ready'
+        ? <PeriodChart key={aggregation + metric} title={chartTitle} granularity={aggregation} metric={metric} explore
+          area={aggregation === 'monthly'} points={chartPoints.map(point => ({ period: point.period, value: Number(point[metric]), sales: point }))} />
+        : <RequestState request={trend} service={chartTitle} retry={retry} label="Loading sales trend" />}
+    </Panel>
+    <div className="analytics-grid sales-detail-grid" data-monthly-primary={aggregation === 'monthly'}>
+      {aggregation !== 'monthly' && (monthly.status === 'ready'
         ? <Trend title={'Monthly ' + label} subtitle="Activity by invoice month." series={monthly.data} metric={metric} area />
-        : <RequestState request={monthly} service="Monthly sales analytics" retry={retry} label="Loading monthly sales trend" />}
+        : <RequestState request={monthly} service="Monthly sales analytics" retry={retry} label="Loading monthly sales trend" />)}
       <ReturnsPanel range={range} />
     </div>
-    <RankedProducts range={range} showVelocity />
+    <RankedProducts ranking={ranking} showVelocity />
   </>
 }
 
@@ -420,7 +687,7 @@ export function InventoryPanel({ range, selectedProduct, onProductChange, childr
     {children}
     <Panel title="Product sales velocity" subtitle="Select a SKU to inspect its sales history. Units per day averages gross units sold over the covered calendar days." className="inventory-ranking">
       {products.status === 'ready' ? <>
-        <ProductTable title="Product sales velocity" products={products.data} pick={onProductChange ?? setSelection} selected={selected} showVelocity />
+        <ProductTable title="Product sales velocity" products={products.data} pick={onProductChange ?? setSelection} selected={selected} showVelocity sort="units" />
         {products.data.total > products.data.limit && <div className="controls pagination">
           <button type="button" disabled={offset === 0}
             onClick={() => setPagination({ range, offset: offset - products.data.limit })}>Previous</button>

@@ -4,7 +4,13 @@ import { getJson } from './api'
 export type ApiState<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: T }
 
 export function useApi<T>(url: string, refresh = 0): ApiState<T> {
-  const [result, setResult] = useState<{ url: string; refresh: number; state: ApiState<T> }>()
+  const [result, setResult] = useState<{ url: string; refresh: number; state: ApiState<T> }>(
+    () => ({ url, refresh, state: { status: 'loading' } }),
+  )
+  const requestChanged = result.url !== url || result.refresh !== refresh
+  if (requestChanged) {
+    setResult({ url, refresh, state: { status: 'loading' } })
+  }
   useEffect(() => {
     const controller = new AbortController()
     const timeout = AbortSignal.timeout(15000)
@@ -22,5 +28,5 @@ export function useApi<T>(url: string, refresh = 0): ApiState<T> {
     )
     return () => controller.abort()
   }, [url, refresh])
-  return result?.url === url && result.refresh === refresh ? result.state : { status: 'loading' }
+  return requestChanged ? { status: 'loading' } : result.state
 }

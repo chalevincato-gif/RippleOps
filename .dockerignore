@@ -12,6 +12,8 @@
 !frontend/nginx.conf
 !frontend/package*.json
 !frontend/index.html
+!frontend/public/
+!frontend/public/favicon.svg
 !frontend/tsconfig.json
 !frontend/vite.config.ts
 !frontend/src/

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { Overview, ProductPage, SalesSeries } from './api'
+import { useApi } from './useApi'
 
 const values = {
   gross_revenue: '12345.67', returned_value: '100.00', net_revenue: '12245.67',
@@ -77,6 +78,33 @@ function metricValue(label: string) {
     .find(term => term.firstChild?.textContent?.trim() === label)?.nextElementSibling?.textContent
 }
 
+it('shows loading when returning to a previous request while a new response is pending', async () => {
+  let firstRequest = true
+  const signals: AbortSignal[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, { signal }: { signal: AbortSignal }) => {
+    signals.push(signal)
+    if (firstRequest) {
+      firstRequest = false
+      return Response.json({ value: 'Original result' })
+    }
+    return new Promise<Response>(() => {})
+  }))
+
+  function RequestStatus({ url }: { url: string }) {
+    const request = useApi<{ value: string }>(url)
+    return <div>{request.status === 'ready' ? request.data.value : request.status}</div>
+  }
+
+  await act(async () => root.render(<RequestStatus url="/first" />))
+  expect(host.textContent).toBe('Original result')
+  await act(async () => root.render(<RequestStatus url="/second" />))
+  expect(host.textContent).toBe('loading')
+  await act(async () => root.render(<RequestStatus url="/first" />))
+  expect(host.textContent).toBe('loading')
+  expect(signals[1].aborted).toBe(true)
+  expect(signals[2].aborted).toBe(false)
+})
+
 it('keeps a single active navigation link in sync with hash navigation', async () => {
   mockApi()
   await render()
@@ -142,6 +170,7 @@ describe('analytics dashboard', () => {
     expect(host.textContent).toContain('2,468')
     expect(host.textContent).toContain('337')
     expect(host.textContent).toContain('Monthly sales trend')
+    expect(host.querySelector('.sales-chart-note')?.textContent).toBe('Partial month coverage: 2 Jan 2011')
     expect(host.querySelector('table[aria-label="Top products"]')?.textContent).toContain('Ceramic dish')
     expect(request).toHaveBeenCalledWith('/api/analytics/overview', { signal: expect.any(AbortSignal) })
     expect(request).toHaveBeenCalledWith('/api/analytics/products?sort=units&limit=5', { signal: expect.any(AbortSignal) })
@@ -161,6 +190,7 @@ describe('analytics dashboard', () => {
       from.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await act(async () => host.querySelector<HTMLFormElement>('form')!.requestSubmit())
+    expect(host.querySelector('.date-filter-period strong')?.textContent).toBe('From 1 Jan 2011')
     expect(request).toHaveBeenCalledWith('/api/analytics/sales?start_date=2011-01-01&granularity=daily', { signal: expect.any(AbortSignal) })
     expect(request).toHaveBeenCalledWith('/api/analytics/sales?start_date=2011-01-01&granularity=monthly', { signal: expect.any(AbortSignal) })
   })

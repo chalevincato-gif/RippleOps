@@ -4,6 +4,7 @@ import type { DateRange } from './api'
 import { EmptyState, ErrorState, LoadingState, MetricCard, Panel, StatusBadge } from './ui'
 import { useApi } from './useApi'
 import './planning.css'
+import './inventory.css'
 
 type Assumptions = {
   lead_time_days: number; service_level: number; current_stock: number;
@@ -17,6 +18,7 @@ type Recommendation = {
   uncertainty_source: string;
 }
 type Scenario = { name: string; lead_time_demand: number; stockout_units: number; excess_stock_units: number; projected_stock_after_receipt: number }
+type SimulationOutcome = { recommendation: Recommendation; scenarios: Scenario[] } | { error: string }
 const fields = [
   ['lead_time_days', 'Supplier lead time (days)', 1, 28, 1],
   ['service_level', 'Service level (%)', 50, 99.9, 0.1],
@@ -44,37 +46,65 @@ async function simulate<T>(endpoint: string, body: string, signal: AbortSignal):
   return await response.json() as T
 }
 
-function Outcome({ recommendation, scenarios, currencyCode }: {
-  recommendation: Recommendation; scenarios: Scenario[]; currencyCode: string;
+function Outcome({ recommendation, scenarios, assumptions, currencyCode }: {
+  recommendation: Recommendation; scenarios: Scenario[]; assumptions: Assumptions; currencyCode: string;
 }) {
   const currency = new Intl.NumberFormat('en-GB', { style: 'currency', currency: currencyCode })
+  const { current_stock: stock, minimum_order_quantity: minimum, budget, unit_cost: unitCost } = assumptions
+  const roundedDemand = Math.ceil(recommendation.expected_lead_time_demand)
+  const shortfall = Math.max(0, recommendation.reorder_point - stock)
+  const beforeBudget = shortfall > 0 ? Math.max(shortfall, minimum) : 0
+  const affordableUnits = Math.floor(Math.round(budget * 100) / Math.round(unitCost * 100))
   return <>
-    <Panel title="Replenishment recommendation" subtitle={'Based on the ' + recommendation.model + ' demand forecast.'}
+    <Panel title="Replenishment recommendation" subtitle={'Based on the ' + recommendation.model + ' demand forecast.'} className="inventory-recommendation"
       action={<StatusBadge tone="warning">Simulated</StatusBadge>}>
       <dl className="metrics planning-metrics">
-        <MetricCard label="Expected lead-time demand" value={format.format(recommendation.expected_lead_time_demand)}
-          note="Units" description="Predicted unit demand while waiting for a supplier delivery." />
-        <MetricCard label="Safety stock" value={format.format(recommendation.safety_stock)} note="Units"
-          description="Extra units allocated to absorb demand uncertainty at the selected service level." />
-        <MetricCard label="Reorder point" value={format.format(recommendation.reorder_point)} note="Units"
-          description="Round up expected demand over the supplier lead time, then add safety stock." />
         <MetricCard label="Suggested purchase quantity" value={format.format(recommendation.suggested_quantity)} note="Units"
           description="Units to order under the selected stock, minimum order size, and budget assumptions." />
+        <MetricCard label="Reorder point" value={format.format(recommendation.reorder_point)} note="Units"
+          description="Round up expected demand over the supplier lead time, then add safety stock." />
+        <MetricCard label="Expected lead-time demand" value={format.format(recommendation.expected_lead_time_demand)}
+          note="Units" description="Predicted unit demand while waiting for a supplier delivery. The reorder point rounds up the full forecast total before adding safety stock." />
+        <MetricCard label="Safety stock" value={format.format(recommendation.safety_stock)} note="Units"
+          description="Extra units allocated to absorb demand uncertainty at the selected service level." />
       </dl>
-      <p className="planning-muted">Uncertainty estimate · {descriptions[recommendation.uncertainty_source] ?? recommendation.uncertainty_source.replaceAll('_', ' ')}</p>
+      <dl className="inventory-calculation" aria-label="How the recommendation was calculated">
+        <div>
+          <dt>Reorder point</dt>
+          <dd>{format.format(roundedDemand)} rounded lead-time demand + {format.format(recommendation.safety_stock)} safety stock = <strong>{format.format(recommendation.reorder_point)} units</strong></dd>
+        </div>
+        <div>
+          <dt>Stock shortfall</dt>
+          <dd>{shortfall > 0
+            ? <>{format.format(recommendation.reorder_point)} reorder point − {format.format(stock)} on hand = <strong>{format.format(shortfall)} units</strong></>
+            : <>Assumed stock of {format.format(stock)} units covers the reorder point.</>}</dd>
+        </div>
+        <div>
+          <dt>Order before budget</dt>
+          <dd>{shortfall > 0
+            ? <>The larger of the shortfall and the {format.format(minimum)}-unit supplier minimum is <strong>{format.format(beforeBudget)} units</strong>.</>
+            : <>No purchase is needed at this stock level.</>}</dd>
+        </div>
+      </dl>
+      <p className="planning-muted">Uncertainty estimate. {descriptions[recommendation.uncertainty_source] ?? recommendation.uncertainty_source.replaceAll('_', ' ')}</p>
     </Panel>
-    <Panel title="Budget impact" action={recommendation.budget_limited && <StatusBadge tone="warning">Budget limited</StatusBadge>}>
+    <Panel title="Budget impact" className="inventory-budget" action={recommendation.budget_limited && <StatusBadge tone="warning">Budget limited</StatusBadge>}>
       <dl className="metrics planning-metrics">
         <MetricCard label="Simulated purchase cost" value={currency.format(recommendation.purchase_cost)}
           description="Suggested quantity multiplied by the assumed purchase cost per unit." />
         <MetricCard label="Remaining budget" value={currency.format(recommendation.remaining_budget)}
           description="Assumed purchasing budget after the suggested order." />
       </dl>
-      {recommendation.budget_limited && <p className="planning-muted">The budget reduces the suggested quantity. A higher budget or lower unit cost may increase the order.</p>}
+      <p className="planning-muted">{currency.format(budget)} at {currency.format(unitCost)} per unit can buy up to {format.format(affordableUnits)} whole units.</p>
+      {recommendation.budget_limited && <p className="inventory-budget-note">
+        {affordableUnits < minimum
+          ? <>The budget cannot cover the {format.format(minimum)}-unit supplier minimum, so the suggested order is zero.</>
+          : <>The budget reduces the order from {format.format(beforeBudget)} to {format.format(recommendation.suggested_quantity)} units.</>}
+      </p>}
     </Panel>
     <Panel title="Stockout and excess-stock scenarios"
       subtitle="Compare how lower, expected, and higher demand affect stock before and after replenishment.">
-      {scenarios.length > 0 ? <div className="table-wrap">
+      {scenarios.length > 0 ? <div className="table-wrap inventory-scenario-table" tabIndex={0} role="region" aria-label="Scenario outcomes">
         <table aria-label="Simulated inventory scenarios"><thead><tr>
           <th scope="col">Scenario</th><th scope="col">Lead-time demand</th><th scope="col">Stockout units</th>
           <th scope="col">Excess units</th><th scope="col">Stock after receipt</th>
@@ -103,9 +133,13 @@ function Planner({ defaults, runId, product }: { defaults: Defaults; runId: numb
       Math.abs(increment - Math.round(increment)) < 0.001
   })
   const assumptions = Object.fromEntries(fields.map(([key], index) =>
-    [key, key === 'service_level' ? Math.round(Number(values[index]) * 10) / 1000 : Number(values[index])]))
+    [key, key === 'service_level' ? Math.round(Number(values[index]) * 10) / 1000 : Number(values[index])])) as Assumptions
   const body = valid ? JSON.stringify({ product_id: product, run_id: runId, assumptions }) : ''
-  const [result, setResult] = useState<{ body: string; refresh: number; recommendation?: Recommendation; scenarios?: Scenario[]; error?: string }>()
+  const [result, setResult] = useState<{ body: string; refresh: number; outcome?: SimulationOutcome }>(
+    () => ({ body, refresh }),
+  )
+  const requestChanged = result.body !== body || result.refresh !== refresh
+  if (requestChanged) setResult({ body, refresh })
 
   useEffect(() => {
     if (!body) return
@@ -117,21 +151,24 @@ function Planner({ defaults, runId, product }: { defaults: Defaults; runId: numb
           simulate<Recommendation>('recommendation', body, signal),
           simulate<{ scenarios: Scenario[] }>('scenarios', body, signal),
         ])
-        if (!controller.signal.aborted) setResult({ body, refresh, recommendation, scenarios })
+        if (!controller.signal.aborted) setResult({ body, refresh, outcome: { recommendation, scenarios } })
       } catch (error) {
         if (!controller.signal.aborted) setResult({
-          body, refresh, error: signal.aborted ? 'The simulation timed out. Try again.' :
-            error instanceof Error ? error.message : 'Simulation failed.',
+          body, refresh, outcome: {
+            error: signal.aborted ? 'The simulation timed out. Try again.' :
+              error instanceof Error ? error.message : 'Simulation failed.',
+          },
         })
       }
     }, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [body, refresh])
 
-  const current = result?.body === body && result.refresh === refresh ? result : undefined
+  const current = requestChanged ? undefined : result.outcome
 
-  return <>
-    <Panel title="Simulation assumptions" subtitle="Adjust the assumed stock, supplier, and budget inputs. Results update as you type."
+  return <div className="inventory-workbench">
+    <Panel title="Simulation assumptions" subtitle="All stock, supplier, and cost inputs are hypothetical. Results update as you type."
+      className="inventory-inputs"
       action={<StatusBadge tone="warning">Synthetic inputs</StatusBadge>}>
       <fieldset className="planning-assumptions" aria-label="Synthetic inventory and supplier inputs">
         {fields.map(([key, label, min, max, step], index) => <label key={key}>{label}
@@ -139,16 +176,19 @@ function Planner({ defaults, runId, product }: { defaults: Defaults; runId: numb
             onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
         </label>)}
       </fieldset>
+      <p className="planning-muted planning-caption">Lead time sets the demand window. Service level sets the safety buffer. Stock and budget determine how much the simulator suggests buying.</p>
       <button type="button" className="planning-reset" disabled={Object.keys(draft).length === 0} onClick={() => setDraft({})}>
         Reset assumptions
       </button>
       {!valid && <p className="planning-caption planning-warning-value" role="status">Enter values in the allowed ranges. For lead time use 1–28 days. For service level use 50–99.9%.</p>}
     </Panel>
-    {valid && !current && <LoadingState label="Calculating simulated outcomes" />}
-    {current?.error && <ErrorState service="Replenishment simulation" message={current.error} retry={() => setRefresh(value => value + 1)} />}
-    {current?.recommendation && current.scenarios &&
-      <Outcome recommendation={current.recommendation} scenarios={current.scenarios} currencyCode={defaults.currency} />}
-  </>
+    <div className="inventory-outcomes">
+      {valid && !current && <LoadingState label="Calculating simulated outcomes" />}
+      {current && ('error' in current
+        ? <ErrorState service="Replenishment simulation" message={current.error} retry={() => setRefresh(value => value + 1)} />
+        : <Outcome recommendation={current.recommendation} scenarios={current.scenarios} assumptions={assumptions} currencyCode={defaults.currency} />)}
+    </div>
+  </div>
 }
 
 function ForecastPlanning({ results, product, selectProduct }: {
@@ -158,16 +198,15 @@ function ForecastPlanning({ results, product, selectProduct }: {
   const defaults = useApi<Defaults>('/api/inventory/assumptions', refresh)
   const available = results.products.some(item => item.product_id === product)
   return <>
-    <Panel title="Forecast-based inventory planning"
-      subtitle="The simulator uses the saved forecast and hypothetical stock inputs. The date filter applies to historical sales above.">
-      <div className="planning-selectors"><label>Forecast product <select value={available ? product : ''}
+    <Panel title="Forecast-based inventory planning" className="inventory-selection"
+      subtitle="The simulator uses saved forecasts and hypothetical inputs. Report dates filter historical sales."
+      action={<label>Forecast product <select value={available ? product : ''}
         onChange={event => selectProduct(event.target.value)}>
         {!available && <option disabled value="">Choose a product with a forecast</option>}
         {results.products.map(item => <option key={item.product_id} value={item.product_id}>
           {item.product_id}{item.description && ' · ' + item.description}
         </option>)}
-      </select></label></div>
-    </Panel>
+      </select></label>}>{null}</Panel>
     {!available && <EmptyState title={'No prepared forecast for ' + product}
       description="The sales catalog includes more products than the prepared forecast run. Select a forecast product to simulate replenishment." />}
     {available && defaults.status === 'loading' && <LoadingState label="Loading simulation assumptions" />}
@@ -182,12 +221,12 @@ export function InventoryAnalysis({ range }: { range: DateRange }) {
   const [refresh, setRefresh] = useState(0)
   const results = useApi<Products>('/api/forecast/results', refresh)
   const product = selected || (results.status === 'ready' ? results.data.products[0]?.product_id : undefined)
-  return <InventoryPanel range={range} selectedProduct={product} onProductChange={setSelected}>
+  return <div className="inventory-analysis"><InventoryPanel range={range} selectedProduct={product} onProductChange={setSelected}>
     {results.status === 'loading' && <LoadingState label="Loading inventory forecast catalog" />}
     {results.status === 'error' && <ErrorState service="Inventory forecast catalog" message={results.message} retry={() => setRefresh(value => value + 1)} />}
     {results.status === 'ready' && (results.data.run && product && results.data.products.length > 0
       ? <ForecastPlanning key={results.data.run.id} results={results.data} product={product} selectProduct={setSelected} />
       : <EmptyState title="No forecast available for replenishment"
         description="The planner needs a saved demand forecast. After a completed training run stores predictions, the product catalog appears here." />)}
-  </InventoryPanel>
+  </InventoryPanel></div>
 }

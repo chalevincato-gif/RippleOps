@@ -280,15 +280,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-.planning-score-scroll {
-  max-height: 24rem;
+.evaluation-workspace .table-wrap {
+  max-height: none;
+  overflow-x: auto;
+}
+
+.planning-score-table :is(td, th) {
+  padding: 0.5rem 0.55rem;
 }
 
 .planning-score-table thead th {
-  position: sticky;
-  top: 0;
-  background: #f4f7f5;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .planning-score-table tbody th {
@@ -303,9 +305,14 @@
   margin-inline-start: 0.5rem;
 }
 
+.planning-definitions {
+  margin-top: 0.65rem;
+}
+
 .planning-definitions dl {
   display: grid;
   gap: 0.55rem;
+  margin-top: 0.55rem;
   margin-bottom: 0;
 }
 
@@ -335,4 +342,141 @@
   .planning-y-axis {
     font-size: 0.6875rem;
   }
+}
+
+.forecast-workspace .planning-controls,
+.evaluation-workspace .planning-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  column-gap: 24px;
+  row-gap: 10px;
+}
+
+.forecast-workspace .planning-controls .panel-heading,
+.evaluation-workspace .planning-controls .panel-heading {
+  flex: 0 1 15rem;
+  align-self: center;
+  margin-bottom: 0;
+}
+
+.forecast-workspace .planning-controls .planning-selectors,
+.evaluation-workspace .planning-controls .planning-selectors {
+  flex: 1 1 20rem;
+  width: auto;
+  margin-block: 0;
+}
+
+.evaluation-workspace .planning-controls > .planning-muted { flex-basis: 100%; }
+
+.forecast-workspace > .planning-metrics,
+.evaluation-workspace > .planning-metrics {
+  gap: 1px;
+  padding: 1px;
+  background: var(--line);
+  border-radius: var(--radius);
+}
+
+.forecast-workspace > .planning-metrics > div,
+.evaluation-workspace > .planning-metrics > div {
+  border: 0;
+  border-radius: 0;
+  padding: 12px 15px;
+}
+
+.forecast-workspace .demand-chart { --observed-stroke: #404a44; --forecast-range: #d6e6de; }
+.forecast-workspace .planning-chart-header { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.forecast-workspace .planning-chart-tip { box-shadow: 0 2px 8px #22382a18; }
+.forecast-workspace .forecast-outlook .planning-plot-layout { --plot-height: clamp(13rem, 23vw, 21rem); }
+.forecast-workspace .forecast-backtest .planning-plot-layout { --plot-height: clamp(10rem, 16vw, 14rem); }
+.forecast-workspace .planning-callout { border: 0; border-radius: 0; border-left: 2px solid var(--line-strong); background: transparent; padding: 0.35rem 0.7rem; }
+.forecast-workspace .planning-details td { text-align: right; }
+.forecast-workspace .planning-controls .panel-heading { flex-basis: auto; }
+.forecast-workspace .planning-controls .planning-selectors {
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+}
+
+.forecast-view-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.forecast-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 0.5rem 1rem;
+  padding-bottom: 0.75rem;
+  margin: 0 0 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.forecast-summary dt,
+.forecast-comparison-table th small { color: var(--muted); font-size: 0.75rem; }
+.forecast-summary dd { margin: 0.15rem 0 0; font-size: 0.875rem; }
+.forecast-summary dd strong { font-variant-numeric: tabular-nums; }
+
+.forecast-peak-marker,
+.forecast-peak-key {
+  box-sizing: border-box;
+  width: 0.5rem;
+  height: 0.5rem;
+  border: 2px solid var(--observed-stroke);
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+.forecast-peak-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.forecast-comparison-table th small { display: block; font-weight: 400; }
+.forecast-comparison-table td,
+.forecast-comparison-table thead th:not(:first-child) { text-align: right; }
+
+.evaluation-workspace .planning-score-table .score-numeric { text-align: right; }
+.evaluation-workspace .planning-score-table .score-rank { text-align: center; }
+.evaluation-workspace .planning-score-table tbody th { background: var(--surface); }
+.evaluation-workspace .planning-score-table [data-winner="true"] th { background: var(--accent-soft); }
+
+.evaluation-workspace .score-best {
+  position: relative;
+  color: var(--accent);
+  font-weight: 750;
+}
+
+.evaluation-workspace .score-description {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.evaluation-explanation {
+  margin-bottom: var(--space-4);
+  padding: 0.2rem 0 0.2rem 0.85rem;
+  border-inline-start: 2px solid var(--line-strong);
+}
+
+.evaluation-explanation p,
+.evaluation-table-note {
+  margin-top: 0.35rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.evaluation-model-filter {
+  min-width: min(11rem, 100%);
+}
+
+.evaluation-weekly-line {
+  display: block;
+  margin-bottom: 0.2rem;
 }

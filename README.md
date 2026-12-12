@@ -57,6 +57,8 @@ py -3.12 -m venv .venv
 npm.cmd --prefix frontend ci
 ```
 
+For the validated Windows Python 3.12 serving/test versions, replace `backend/requirements.txt` with `backend/requirements-lock.txt`. The lock pins the existing tested environment without upgrading it. It excludes the optional forecasting stack and does not establish a Linux dependency lock. One-time model training still requires `backend/requirements-forecast.txt`; those transitive dependencies remain unlocked. `npm ci` uses the committed frontend lockfile.
+
 Start the API with `.venv/Scripts/python.exe backend/run_local_demo.py`. It opens the existing prepared SQLite data in read-only mode and checks the migrations and saved forecasts before serving. In a second terminal, run `npm.cmd --prefix frontend run dev` and open http://localhost:5173. Local FastAPI exposes OpenAPI at http://127.0.0.1:8000/docs.
 
 Use the [demo guide](docs/DEMO_GUIDE.md) to select a saved database or prepare one for a fresh workspace. For PostgreSQL development, protected operations, and test commands, see [Development](docs/DEVELOPMENT.md), [Security](docs/SECURITY.md), and [CI/CD](docs/CI_CD.md).

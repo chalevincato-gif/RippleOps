@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { compareSavedForecasts, summarizeForecast, weeklyForecastPeriods, type ForecastPeriod, type ForecastPoint as Point } from './forecast-analysis'
 import { EmptyState, ErrorState, LoadingState, MetricCard, Panel, StatusBadge } from './ui'
 import { useApi } from './useApi'
 import './planning.css'
@@ -12,7 +13,6 @@ type Run = {
   };
 }
 type Results = { run: Run | null; products: { product_id: string; description: string | null }[] }
-type Point = { date: string; y: number | null; predicted: number | null; lower?: number | null; upper?: number | null }
 type Series = { run: Run; history: Point[]; validation: Point[]; future: Point[]; segment?: string | null; model?: string | null; available_models?: string[] }
 type Metric = {
   model: string; mae: number; rmse: number; wape: number | null; bias: number; mase: number | null; cutoff?: string;
@@ -44,15 +44,15 @@ function spanDates(points: Point[]) {
   return dateLabel(points[0].date) + ' – ' + dateLabel(points.at(-1)?.date)
 }
 
-function DemandChart({ label, points, boundary, predictedLabel = 'Predicted demand' }: {
-  label: string; points: Point[]; boundary?: number; predictedLabel?: string
+function DemandChart({ label, points, boundary, predictedLabel = 'Predicted demand', weekly = false, peakDate }: {
+  label: string; points: ForecastPeriod[]; boundary?: number; predictedLabel?: string; weekly?: boolean; peakDate?: string
 }) {
   const [hover, setHover] = useState<number>()
   const hasActual = points.some(point => point.y != null)
   const hasPrediction = points.some(point => point.predicted != null)
   const bounded = points.some(point => point.lower != null && point.upper != null)
-  if (!hasActual && !hasPrediction) return <EmptyState title="No daily values available"
-    description="Daily observations or model predictions are missing for this product and period." />
+  if (!hasActual && !hasPrediction) return <EmptyState title="No demand values available"
+    description="The saved run has no observations or predictions for this product and period." />
 
   const minimum = 0
   const max = Math.max(1, ...points.map(point => Math.max(point.y ?? 0, point.predicted ?? 0, point.upper ?? 0)))
@@ -88,14 +88,17 @@ function DemandChart({ label, points, boundary, predictedLabel = 'Predicted dema
   }
   const dateIndices = Array.from(new Set([0, Math.round(last / 3), Math.round(last * 2 / 3), last]))
   const active = hover == null ? undefined : points[hover]
+  const peakIndex = peakDate ? points.findIndex(point => point.date === peakDate && point.y != null) : -1
+  const peak = peakIndex < 0 ? undefined : points[peakIndex]
 
   return <div className="demand-chart">
     <div className="planning-chart-header">
-      <span>Units per day</span>
+      <span>{weekly ? 'Units per week' : 'Units per day'}</span>
       <ul className="planning-legend" aria-label="Chart legend">
-        {hasActual && <li><span className="planning-key actual" />Actual demand</li>}
+        {hasActual && <li><span className="planning-key actual" />Observed sales</li>}
         {hasPrediction && <li><span className="planning-key predicted" />{predictedLabel}</li>}
-        {bounded && <li><span className="planning-key interval" />Prediction interval</li>}
+        {bounded && <li><span className="planning-key interval" />Daily prediction interval</li>}
+        {peak && <li><span className="forecast-peak-key" />Peak observed day</li>}
       </ul>
     </div>
     <div className="planning-plot-layout">
@@ -103,13 +106,24 @@ function DemandChart({ label, points, boundary, predictedLabel = 'Predicted dema
         {ticks.map(tick => <span key={tick}>{count.format(tick)}</span>)}
       </div>
       <div className="planning-plot-body">
-        <div className="planning-plot" onPointerMove={event => {
+        <div className="planning-plot" tabIndex={0} role="group"
+          aria-label={label + '. Use the arrow keys to inspect dates.'}
+          onFocus={() => setHover(0)} onBlur={() => setHover(undefined)}
+          onKeyDown={event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+            event.preventDefault()
+            if (event.key === 'Home') setHover(0)
+            else if (event.key === 'End') setHover(last)
+            else setHover(index => Math.max(0, Math.min(last, (index ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1))))
+          }} onPointerMove={event => {
           const bounds = event.currentTarget.getBoundingClientRect()
           if (bounds.width > 0) {
             const index = Math.round((event.clientX - bounds.left) / bounds.width * last)
             setHover(Math.max(0, Math.min(last, index)))
           }
-        }} onPointerLeave={() => setHover(undefined)}>
+        }} onPointerLeave={event => {
+          if (event.currentTarget !== document.activeElement) setHover(undefined)
+        }}>
           <svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label={label + ' chart'}>
             {marker != null && <rect x={marker} y="0" width={1000 - marker} height="100" className="forecast-zone" />}
             {ticks.map(tick => <line key={tick} x1="0" x2="1000" y1={y(tick)} y2={y(tick)} className="planning-gridline" />)}
@@ -120,14 +134,20 @@ function DemandChart({ label, points, boundary, predictedLabel = 'Predicted dema
             {marker != null && <line x1={marker} x2={marker} y1="0" y2="100" className="forecast-divider" />}
             {hasActual && <path d={line('y')} className="planning-series actual" />}
             {hasPrediction && <path d={line('predicted')} className="planning-series predicted" />}
-            {points.length === 1 && (['y', 'predicted'] as const).map(key => points[0][key] != null &&
-              <line key={key} x1="493" x2="507" y1={y(points[0][key])} y2={y(points[0][key])}
-                className={'planning-series ' + (key === 'y' ? 'actual' : 'predicted')} />)}
+            {(['y', 'predicted'] as const).flatMap(key => points.map((point, index) => {
+              const value = point[key]
+              if (value == null || points[index - 1]?.[key] != null || points[index + 1]?.[key] != null) return null
+              return <line key={key + index} x1={x(index) - 6} x2={x(index) + 6} y1={y(value)} y2={y(value)}
+                className={'planning-series ' + (key === 'y' ? 'actual' : 'predicted')} />
+            }))}
             {hover != null && active && <line x1={x(hover)} x2={x(hover)} y1="0" y2="100" className="forecast-guide" />}
           </svg>
-          {hover != null && active && <div className="planning-chart-tip" data-side={hover < last / 2 ? 'left' : 'right'}>
-            <strong>{dateLabel(active.date)}</strong>
-            {active.y != null && <span>Actual · {count.format(active.y)} units</span>}
+          {peak?.y != null && <span aria-hidden="true" className="forecast-peak-marker"
+            style={{ left: x(peakIndex) / 10 + '%', top: y(peak.y) + '%' }} />}
+          {hover != null && active && <div className="planning-chart-tip" aria-live="polite" data-side={hover < last / 2 ? 'left' : 'right'}>
+            <strong>{active.endDate && active.endDate !== active.date ? dateLabel(active.date) + ' – ' + dateLabel(active.endDate) : dateLabel(active.date)}</strong>
+            {active.dayCount != null && active.dayCount < 7 && <span>Partial week · {active.dayCount} recorded {active.dayCount === 1 ? 'day' : 'days'}</span>}
+            {active.y != null && <span>Observed · {count.format(active.y)} units</span>}
             {active.predicted != null && <span>Predicted · {count.format(active.predicted)} units</span>}
             {active.lower != null && active.upper != null && <span>Interval · {count.format(active.lower)} – {count.format(active.upper)} units</span>}
           </div>}
@@ -140,15 +160,21 @@ function DemandChart({ label, points, boundary, predictedLabel = 'Predicted dema
   </div>
 }
 
-function DailyValues({ label, points, actual, predicted }: { label: string; points: Point[]; actual?: boolean; predicted?: boolean }) {
+function ForecastValues({ label, points, actual, predicted, weekly = false }: {
+  label: string; points: ForecastPeriod[]; actual?: boolean; predicted?: boolean; weekly?: boolean
+}) {
   if (!points.length) return null
   const bounded = predicted && points.some(point => point.lower != null && point.upper != null)
   return <details className="planning-details">
     <summary>{label}</summary>
-    <div className="table-wrap"><table aria-label={label}>
-      <thead><tr><th scope="col">Date</th>{actual && <th scope="col">Actual units</th>}{predicted && <th scope="col">Predicted units</th>}
+    <div className="table-wrap" tabIndex={0} role="region" aria-label={label + ' table'}><table aria-label={label}>
+      <thead><tr><th scope="col">{weekly ? 'Week' : 'Date'}</th>
+        {weekly && <th scope="col">Days represented</th>}
+        {actual && <th scope="col">Actual units</th>}{predicted && <th scope="col">Predicted units</th>}
         {bounded && <><th scope="col">Lower bound</th><th scope="col">Upper bound</th></>}</tr></thead>
-      <tbody>{points.map((point, index) => <tr key={point.date + index}><th scope="row">{point.date}</th>
+      <tbody>{points.map((point, index) => <tr key={point.date + index}>
+        <th scope="row">{point.date}{point.endDate && point.endDate !== point.date && ' – ' + point.endDate}</th>
+        {weekly && <td>{point.dayCount}</td>}
         {actual && <td>{point.y == null ? '—' : count.format(point.y)}</td>}{predicted && <td>{point.predicted == null ? '—' : count.format(point.predicted)}</td>}
         {bounded && <><td>{number(point.lower)}</td><td>{number(point.upper)}</td></>}
       </tr>)}</tbody>
@@ -156,11 +182,42 @@ function DailyValues({ label, points, actual, predicted }: { label: string; poin
   </details>
 }
 
+function ForecastComparison({ primary, url }: { primary: Series; url: string }) {
+  const [refresh, setRefresh] = useState(0)
+  const comparison = useApi<Series>(url, refresh)
+  if (comparison.status === 'loading') return <LoadingState label="Loading comparison forecast" />
+  if (comparison.status === 'error') return <ErrorState service="Forecast comparison" message={comparison.message} retry={() => setRefresh(value => value + 1)} />
+  const other = comparison.data
+  const scores = compareSavedForecasts(primary, other)
+
+  return <Panel title="Model comparison" subtitle="Saved forecasts for this product, matched on dates covered by both models.">
+    <div className="table-wrap" tabIndex={0} role="region" aria-label="Forecast model comparison table">
+      <table aria-label="Forecast model comparison" className="forecast-comparison-table">
+        <thead><tr><th scope="col">Model</th><th scope="col">Projected units</th><th scope="col">Daily backtest WAPE</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">{primary.model ?? primary.run.model ?? '—'} <small>Primary</small></th>
+            <td>{scores.forecastDays > 0 ? count.format(scores.primaryUnits) : '—'}</td><td>{percent(scores.primaryWape)}</td></tr>
+          <tr><th scope="row">{other.model ?? other.run.model ?? '—'} <small>Comparison</small></th>
+            <td>{scores.forecastDays > 0 ? count.format(scores.comparisonUnits) : '—'}</td><td>{percent(scores.comparisonWape)}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p className="planning-caption">
+      {scores.forecastDays ? `Projected units cover ${scores.forecastDays} shared forecast days. ` : 'There are no shared forecast days. '}
+      {scores.scoredDays ? `Daily WAPE uses ${scores.scoredDays} matched backtest days and divides total absolute error by observed units.` :
+        'There are no backtest days with matched observations and predictions.'}
+      {scores.scoredDays > 0 && scores.primaryWape == null && ' WAPE is unavailable because no units were sold on those days.'}
+    </p>
+  </Panel>
+}
+
 function ProductForecast({ run, product, products, selectProduct }: {
   run: Run; product: string; products: Results['products']; selectProduct: (product: string) => void;
 }) {
   const [model, setModel] = useState('')
+  const [comparison, setComparison] = useState('')
   const [options, setOptions] = useState<string[]>([])
+  const [weekly, setWeekly] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const url = base + '/products/' + encodeURIComponent(product) + '?run_id=' + run.id
   const series = useApi<Series>(url + (model ? '&model=' + encodeURIComponent(model) : ''), refresh)
@@ -168,14 +225,21 @@ function ProductForecast({ run, product, products, selectProduct }: {
     if (series.status === 'ready' && series.data.available_models) setOptions(series.data.available_models)
   }, [series])
   const data = series.status === 'ready' ? series.data : undefined
+  const activeModel = model || options[0]
+  const comparisonOptions = options.filter(name => name !== activeModel)
   const level = run.details.interval_level
   const availableBounds = data?.future.some(point => point.lower != null && point.upper != null)
+  const summary = data && summarizeForecast(data.history, data.future)
+  const history = data && (weekly ? weeklyForecastPeriods(data.history, data.future[0]?.date) : data.history)
+  const future = data && (weekly ? weeklyForecastPeriods(data.future) : data.future)
+  const validation = data && (weekly ? weeklyForecastPeriods(data.validation) : data.validation)
 
-  return <>
-    <Panel title="Forecast settings" subtitle="Choose a product from the prepared forecast run." className="planning-controls">
+  return <div className="forecast-workspace">
+    <Panel title="Forecast settings" className="planning-controls">
       <div className="planning-selectors">
         <label>Product <select value={product} onChange={event => {
           setModel('')
+          setComparison('')
           setOptions([])
           selectProduct(event.target.value)
         }}>
@@ -183,15 +247,24 @@ function ProductForecast({ run, product, products, selectProduct }: {
             {item.product_id}{item.description && ' · ' + item.description}
           </option>)}
         </select></label>
-        {options.length > 0 && <label>Forecast model <select value={model} onChange={event => setModel(event.target.value)}>
+        {options.length > 0 && <label>Forecast model <select value={model} onChange={event => {
+          const next = event.target.value
+          if ((next || options[0]) === comparison) setComparison('')
+          setModel(next)
+        }}>
           <option value="">Selected model</option>
           {options.map(name => <option key={name} value={name}>{name}</option>)}
+        </select></label>}
+        {comparisonOptions.length > 0 && <label>Compare with <select value={comparison}
+          onChange={event => setComparison(event.target.value)}>
+          <option value="">Choose a model</option>
+          {comparisonOptions.map(name => <option key={name} value={name}>{name}</option>)}
         </select></label>}
       </div>
     </Panel>
     {series.status === 'loading' && <LoadingState label="Loading product forecast" />}
     {series.status === 'error' && <ErrorState service="Product forecast" message={series.message} retry={() => setRefresh(value => value + 1)} />}
-    {data && <>
+    {data && history && future && validation && summary && <>
       <dl className="metrics planning-metrics">
         <MetricCard label={model ? 'Viewing model' : 'Selected model'} value={data.model ?? run.model ?? '—'}
           note={data.segment ? data.segment + ' demand' : undefined}
@@ -201,25 +274,45 @@ function ProductForecast({ run, product, products, selectProduct }: {
         <MetricCard label="Last trained" value={dateLabel(run.finished_at)} note={run.details.training_end && 'Sales through ' + dateLabel(run.details.training_end)}
           description="When the model was fit. Predictions start after the last sales date, independent of the training date." />
       </dl>
-      <Panel title={run.details.horizon + '-day forecast'} subtitle={'Historical demand · ' + spanDates(data.history)}
-        action={<StatusBadge tone="info">Historical dataset</StatusBadge>}>
-        <DemandChart label="Historical and future daily demand" points={[...data.history, ...data.future]} boundary={data.history.length} />
+      <Panel title={run.details.horizon + '-day forecast'} className="forecast-outlook"
+        subtitle={'Observed sales · ' + spanDates(data.history)}
+        action={<label className="forecast-view-control">Forecast view <select value={weekly ? 'weekly' : 'daily'}
+          onChange={event => setWeekly(event.target.value === 'weekly')}>
+          <option value="daily">Daily</option><option value="weekly">Weekly</option>
+        </select></label>}>
+        {(summary.forecastDays > 0 || summary.peak?.y != null) && <dl className="forecast-summary">
+          {summary.forecastDays > 0 && <div>
+            <dt>Projected units</dt>
+            <dd><strong>{count.format(summary.units)} units</strong> over {summary.forecastDays} saved forecast {summary.forecastDays === 1 ? 'day' : 'days'}</dd>
+          </div>}
+          {summary.peak?.y != null && <div>
+            <dt>Peak observed day</dt>
+            <dd><strong>{count.format(summary.peak.y)} units</strong> on {dateLabel(summary.peak.date)}</dd>
+          </div>}
+        </dl>}
+        <DemandChart label={`Historical and future ${weekly ? 'weekly' : 'daily'} demand`} points={[...history, ...future]}
+          boundary={history.length} weekly={weekly} peakDate={weekly ? undefined : summary.peak?.date} predictedLabel="Forecast units" />
         <div className="planning-callout">
-          <strong>Forecast period · {spanDates(data.future)}</strong>
-          <p>{availableBounds ? (level == null ? 'The shaded prediction interval shows a likely range of daily demand. ' :
-            'The shaded ' + percent(level <= 1 ? level : level / 100).replace('.00', '') + ' prediction interval shows a likely range of daily demand. ')
-            + 'Actual demand can fall outside this range.' :
-            'This model run has no prediction bounds for the displayed product.'}</p>
+          {weekly ? <p>Weekly values sum recorded days in seven-day periods. The history and forecast are grouped on either side of the forecast start. Prediction intervals describe individual days and appear in Daily view.</p> :
+            <p>{availableBounds ? (level == null ? 'The shaded band shows saved daily prediction intervals. ' :
+              'The shaded band shows saved daily prediction intervals with a ' + percent(level <= 1 ? level : level / 100).replace('.00', '') + ' coverage target. ')
+              + 'Observed sales can fall outside the band.' : 'The saved forecast has no daily prediction interval for this model and product.'}</p>}
+          <p>{data.segment === 'Lumpy' ?
+            'Lumpy demand combines irregular sales with variable order sizes. Use forecast totals to assess volume and allow for large misses on individual days.' :
+            'Recorded sales are used as a proxy for demand. Stock availability and promotions are unknown.'}
+            {summary.zeroDays > 0 && ` No sales were recorded on ${summary.zeroDays} of the ${summary.observedDays} displayed days.`}</p>
         </div>
-        <DailyValues label="View forecast values" points={data.future} predicted />
-        <DailyValues label="View historical observations" points={data.history} actual />
+        <ForecastValues label="View forecast values" points={future} weekly={weekly} predicted />
+        <ForecastValues label="View historical observations" points={history} weekly={weekly} actual />
       </Panel>
-      <Panel title="Backtest actual versus predicted demand" subtitle={spanDates(data.validation)}>
-        <DemandChart label="Backtest actual versus predicted demand" points={data.validation} predictedLabel="Backtest prediction" />
-        <DailyValues label="View backtest values" points={data.validation} actual predicted />
+      {comparison && comparison !== data.model &&
+        <ForecastComparison primary={data} url={url + '&model=' + encodeURIComponent(comparison)} />}
+      <Panel title="Backtest actual versus predicted demand" className="forecast-backtest" subtitle={spanDates(data.validation)}>
+        <DemandChart label="Backtest actual versus predicted demand" points={validation} weekly={weekly} predictedLabel="Backtest prediction" />
+        <ForecastValues label="View backtest values" points={validation} weekly={weekly} actual predicted />
       </Panel>
     </>}
-  </>
+  </div>
 }
 
 export function ForecastPanel() {
@@ -236,37 +329,91 @@ export function ForecastPanel() {
 }
 
 const scoreColumns = [
-  { key: 'mae', label: 'MAE', detail: 'Mean absolute error. The typical size of a forecast error in units.' },
-  { key: 'rmse', label: 'RMSE', detail: 'Root mean squared error. Larger misses have a greater effect on this error in units.' },
-  { key: 'wape', label: 'WAPE', detail: 'Weighted absolute percentage error. Total absolute error divided by total observed demand.' },
-  { key: 'mase', label: 'MASE', detail: 'Mean absolute scaled error. Below 1 means smaller errors than the seasonal naïve benchmark used for scaling.' },
-  { key: 'bias', label: 'Bias', detail: 'Average forecast minus actual demand in units. Positive values indicate overforecasting.' },
+  { key: 'mae', label: 'MAE', detail: 'How many units the forecast missed by on average. An MAE of 10 means a typical absolute miss of 10 units per prediction.' },
+  { key: 'rmse', label: 'RMSE', detail: 'Error in units that gives more weight to large misses. Use it to see how strongly large misses affect the score.' },
+  { key: 'wape', label: 'WAPE', detail: 'Total absolute error divided by total observed demand. A WAPE of 100% means the absolute misses add up to the observed volume.' },
+  { key: 'mase', label: 'MASE', detail: 'Absolute error scaled to the naïve benchmark’s error in training. Below 1 indicates smaller errors on that scale.' },
+  { key: 'bias', label: 'Bias', detail: 'Average forecast minus actual demand in units. Positive means overforecasting, negative means underforecasting, and opposite errors can cancel.' },
 ] as const
 type Group = 'segment' | 'horizon' | 'frequency' | 'volume' | 'lead_week'
+type Score = (typeof scoreColumns)[number]['key']
 const groupLabels: Record<Group, string> = {
   segment: 'Segment', horizon: 'Lead day', frequency: 'Demand frequency', volume: 'Sales volume', lead_week: 'Lead week',
 }
 
-function Comparison({ title, rows, windows, group, winner, subtitle }: {
-  title: string; rows: Metric[]; windows?: boolean; group?: Group; winner?: string | null; subtitle?: string;
+function byWape(a: Metric, b: Metric) {
+  return (a.wape ?? Infinity) - (b.wape ?? Infinity) || a.mae - b.mae || a.model.localeCompare(b.model)
+}
+
+function bestScores(rows: Metric[]) {
+  return new Map<Score, number>(scoreColumns.flatMap(({ key }) => {
+    const values = rows.flatMap(row => {
+      const value = row[key]
+      return value == null ? [] : [key === 'bias' ? Math.abs(value) : value]
+    })
+    return values.length > 1 ? [[key, Math.min(...values)]] : []
+  }))
+}
+
+function Comparison({ title, rows, windows, group, winner, subtitle, ranked, action, definitions }: {
+  title: string; rows: Metric[]; windows?: boolean; group?: Group; winner?: string | null;
+  subtitle?: React.ReactNode; ranked?: boolean; action?: React.ReactNode; definitions?: boolean;
 }) {
-  return <Panel title={title} subtitle={subtitle}>
+  const displayRows = ranked ? [...rows].sort(byWape)
+    : windows ? [...rows].sort((a, b) => (a.cutoff ?? '').localeCompare(b.cutoff ?? '') || byWape(a, b))
+      : rows
+  const best = ranked ? bestScores(rows) : undefined
+  return <Panel title={title} subtitle={subtitle} action={action} className="evaluation-comparison">
     {rows.length === 0 ? <EmptyState title="No scores recorded" description="The completed run has no metrics for this breakdown." /> :
       <div className="table-wrap planning-score-scroll" tabIndex={0} role="region" aria-label={title + ' results'}>
         <table aria-label={title} className="planning-score-table">
-        <thead><tr><th scope="col">Model</th>{group && <th scope="col">{groupLabels[group]}</th>}
+        <thead><tr>{ranked && <th scope="col" className="score-rank">WAPE rank</th>}
           {windows && <th scope="col">Training cutoff</th>}
-          {scoreColumns.map(column => <th scope="col" key={column.key}>{column.label}</th>)}
-          <th scope="col">Products</th><th scope="col">Predictions</th><th scope="col">Fit time (s)</th>
+          <th scope="col">Model</th>{group && <th scope="col">{groupLabels[group]}</th>}
+          {scoreColumns.map(column => <th scope="col" className="score-numeric" key={column.key}
+            aria-sort={ranked && column.key === 'wape' ? 'ascending' : undefined}>{column.label}</th>)}
+          <th scope="col" className="score-numeric">Products</th><th scope="col" className="score-numeric">Predictions</th>
+          <th scope="col" className="score-numeric">Fit time (s)</th>
         </tr></thead>
-        <tbody>{rows.map(row => <tr key={row.model + (row.cutoff ?? '') + (group ? row[group] : '')} data-winner={winner === row.model}>
-          <th scope="row">{row.model}{winner === row.model && <StatusBadge tone="success">Winner</StatusBadge>}</th>
-          {group && <td>{row[group] ?? '—'}</td>}{windows && <td>{row.cutoff ?? '—'}</td>}
-          {scoreColumns.map(column => <td key={column.key}>{column.key === 'wape' ? percent(row.wape) : number(row[column.key])}</td>)}
-          <td>{count.format(row.products)}</td><td>{count.format(row.predictions)}</td><td>{number(row.training_seconds)}</td>
+        <tbody>{displayRows.map((row, index) => <tr key={row.model + (row.cutoff ?? '') + (group ? row[group] : '')} data-winner={winner === row.model}>
+          {ranked && <td className="score-rank">{row.wape == null ? '—' : index + 1}</td>}
+          {windows && <td>{row.cutoff ? <time dateTime={row.cutoff}>{row.cutoff}</time> : '—'}</td>}
+          <th scope="row">{row.model}{winner === row.model && <StatusBadge>Selected</StatusBadge>}</th>
+          {group && <td>{row[group] ?? '—'}</td>}
+          {scoreColumns.map(({ key }) => {
+            const value = row[key]
+            const text = key === 'wape' ? percent(value) : number(value)
+            const bestValue = best?.get(key)
+            const isBest = value != null && bestValue != null &&
+              (key === 'bias' ? Math.abs(value) : value) === bestValue
+            return <td key={key} className="score-numeric">{isBest
+              ? <strong className="score-best"><span className="score-description">Best {key === 'bias' ? 'bias' : key.toUpperCase()} </span>{text}</strong>
+              : text}</td>
+          })}
+          <td className="score-numeric">{count.format(row.products)}</td><td className="score-numeric">{count.format(row.predictions)}</td>
+          <td className="score-numeric">{number(row.training_seconds)}</td>
         </tr>)}</tbody>
       </table></div>}
+    {ranked && rows.length > 1 && <p className="evaluation-table-note">Highlighted values show the best score in each error column. Bias is best closest to zero.</p>}
+    {definitions && <details className="planning-definitions">
+      <summary>Metric definitions</summary>
+      <dl>{scoreColumns.map(column => <div key={column.key}><dt>{column.label}</dt><dd>{column.detail}</dd></div>)}</dl>
+    </details>}
   </Panel>
+}
+
+function EvaluationWindows({ rows, run }: { rows: Metric[]; run: Run }) {
+  const models = [...new Set(rows.map(row => row.model))].sort()
+  const [selected, setSelected] = useState(() => run.model && models.includes(run.model) ? run.model : '')
+  const displayed = selected ? rows.filter(row => row.model === selected) : rows
+  return <Comparison title="Evaluation windows" rows={displayed} windows
+    subtitle={run.details.horizon + ' days of later observations evaluated after each training cutoff.'}
+    action={models.length > 1 && <label className="evaluation-model-filter">Window model
+      <select value={selected} onChange={event => setSelected(event.target.value)}>
+        <option value="">All models</option>
+        {models.map(model => <option key={model}>{model}</option>)}
+      </select>
+    </label>} />
 }
 
 function SegmentSummary({ run }: { run: Run }) {
@@ -278,7 +425,7 @@ function SegmentSummary({ run }: { run: Run }) {
     retry={() => setRefresh(value => value + 1)} />
   if (!summary.data.segments?.length) return null
   return <Panel title="Demand segment summary" subtitle="Products grouped by how often and how consistently they sell.">
-    <div className="table-wrap"><table aria-label="Demand segment summary">
+    <div className="table-wrap" tabIndex={0} role="region" aria-label="Demand segment summary results"><table aria-label="Demand segment summary">
       <thead><tr><th scope="col">Segment</th><th scope="col">Products</th><th scope="col">Zero-demand days</th><th scope="col">Training units</th></tr></thead>
       <tbody>{summary.data.segments.map(row => <tr key={row.segment}><th scope="row">{row.segment}</th><td>{count.format(row.products)}</td>
         <td>{percent(row.zero_frequency)}</td><td>{row.training_units == null ? '—' : count.format(row.training_units)}</td>
@@ -287,22 +434,35 @@ function SegmentSummary({ run }: { run: Run }) {
   </Panel>
 }
 
-function EvaluationDiagnostics({ run }: { run: Run }) {
+function EvaluationDiagnostics({ run, dailyScores }: { run: Run; dailyScores: Metric[] }) {
   const [refresh, setRefresh] = useState(0)
   const report = useApi<ComparisonData>(base + '/comparison?run_id=' + run.id, refresh)
   if (report.status === 'loading') return <LoadingState label="Loading forecast diagnostics" />
   if (report.status === 'error') return <ErrorState service="Forecast diagnostics" message={report.message}
     retry={() => setRefresh(value => value + 1)} />
   const data = report.data
+  const weekly = data.weekly ?? []
+  const pooledWeekly = weekly.filter(row => row.lead_week == null)
+  const leadWeeks = weekly.filter(row => row.lead_week != null)
+  const weeklyLeader = pooledWeekly.filter(row => row.wape != null).sort(byWape)[0]
+  const selectedDaily = dailyScores.find(row => row.model === run.model)?.wape
+  const selectedWeekly = pooledWeekly.find(row => row.model === run.model)?.wape
   return <>
+    {pooledWeekly.length > 0 && <Comparison title="Weekly demand evaluation" rows={pooledWeekly} ranked
+      subtitle={<>
+        {selectedDaily != null && selectedWeekly != null &&
+          <span className="evaluation-weekly-line"><strong>{run.model}</strong> had {percent(selectedDaily)} daily WAPE and {percent(selectedWeekly)} weekly WAPE.</span>}
+        {weeklyLeader && <span className="evaluation-weekly-line"><strong>{weeklyLeader.model}</strong> had the lowest weekly WAPE at {percent(weeklyLeader.wape)}.</span>}
+        Weekly scores compare seven-day totals. Daily over- and underforecasts can offset within a week, so the scores answer different planning questions.
+      </>} />}
+    {leadWeeks.length > 0 && <details className="planning-diagnostics">
+      <summary>Performance by forecast lead week</summary>
+      <Comparison title={pooledWeekly.length ? 'Weekly performance by lead week' : 'Weekly demand evaluation'} rows={leadWeeks} group="lead_week" />
+    </details>}
     {!!data.segments?.length && <Comparison title="Daily performance by demand segment" rows={data.segments} group="segment"
       subtitle="Compare model errors for products with similar demand patterns." />}
     <SegmentSummary run={run} />
     <Panel title="Additional model diagnostics" subtitle="Inspect alternative aggregations, model policy, and prediction intervals.">
-      {!!data.weekly?.length && <details className="planning-diagnostics">
-        <summary>Weekly demand evaluation</summary><Comparison title="Weekly demand evaluation" rows={data.weekly}
-          group={data.weekly.some(row => row.lead_week != null) ? 'lead_week' : undefined} />
-      </details>}
       {data.policy_backtest && data.global_backtest && <details className="planning-diagnostics">
         <summary>Segment policy and global benchmark</summary><Comparison title="Matched policy and global benchmark"
           rows={[{ ...data.policy_backtest, model: 'Segment policy' }, { ...data.global_backtest, model: 'Global model' }]} />
@@ -323,7 +483,7 @@ function EvaluationDiagnostics({ run }: { run: Run }) {
       </details>}
       {!!data.intervals?.length && <details className="planning-diagnostics">
         <summary>Prediction interval evaluation</summary>
-        <div className="table-wrap"><table aria-label="Prediction interval evaluation"><thead><tr><th scope="col">Model</th>
+        <div className="table-wrap" tabIndex={0} role="region" aria-label="Prediction interval evaluation results"><table aria-label="Prediction interval evaluation"><thead><tr><th scope="col">Model</th>
           <th scope="col">Target coverage</th><th scope="col">Held-out coverage</th>
           <th scope="col">Mean width (units)</th><th scope="col">Predictions</th></tr></thead>
           <tbody>{data.intervals.map(row => <tr key={row.model}><th scope="row">{row.model}</th>
@@ -332,9 +492,9 @@ function EvaluationDiagnostics({ run }: { run: Run }) {
           </tbody>
         </table></div>
       </details>}
-      {!data.weekly?.length && !data.policy_backtest && !data.horizons?.length && !data.frequency?.length &&
+      {!data.policy_backtest && !data.horizons?.length && !data.frequency?.length &&
         !data.volume?.length && !data.intervals?.length && !Object.keys(data.policy ?? {}).length &&
-        <EmptyState title="No additional diagnostics" description="This run contains only its stored comparison and window metrics." />}
+        <EmptyState title="No additional diagnostics" description="This run has no further breakdowns or interval scores." />}
     </Panel>
   </>
 }
@@ -377,16 +537,14 @@ function EvaluationSummary({ data, run }: { data: Metrics; run: Run }) {
     </dl>
     {Object.entries(data.failures ?? {}).map(([model, failure]) =>
       <div className="planning-callout" key={model}><strong>{model} training failed</strong><p>{failure}</p></div>)}
-    <Comparison title="Model comparison" rows={data.overall} winner={run.model}
-      subtitle="Daily errors pooled across held-out windows. Lower absolute and scaled errors are better. Bias is best near zero." />
-    <Panel className="planning-definitions">
-      <details>
-        <summary>Metric definitions</summary>
-        <dl>{scoreColumns.map(column => <div key={column.key}><dt>{column.label}</dt><dd>{column.detail}</dd></div>)}</dl>
-      </details>
-    </Panel>
-    <Comparison title="Evaluation windows" rows={data.windows} windows
-      subtitle={run.details.horizon + ' days of later observations evaluated after each training cutoff.'} />
+    {winner?.wape != null && <aside className="evaluation-explanation" aria-label="How to read model error">
+      <h2>How to read model error</h2>
+      <p><strong>{percent(winner.wape)} daily WAPE</strong> means the absolute misses added up to about {count.format(winner.wape * 100)} units for every 100 units observed.
+        {winner.wape >= 0.9 ? ' That is substantial error relative to demand.' : ''} The benchmark selected the lowest pooled daily WAPE among the candidates. Accuracy on other products and dates remains unknown.</p>
+    </aside>}
+    <Comparison title="Model comparison" rows={data.overall} winner={run.model} ranked definitions
+      subtitle="Pooled daily scores across held-out windows, ordered by WAPE. Ties use MAE, then model name." />
+    <EvaluationWindows key={run.id} rows={data.windows} run={run} />
   </>
 }
 
@@ -436,7 +594,7 @@ export function EvaluationPanel() {
   const run = data?.run
   const productIds = data?.product_ids ?? [...new Set(data?.products.flatMap(row => row.unique_id ? [row.unique_id] : []))]
 
-  return <>
+  return <div className="evaluation-workspace">
     <Panel title="Evaluation run" className="planning-controls" subtitle={run && 'Run ' + run.id +
       (run.finished_at ? ' · Completed ' + dateLabel(run.finished_at) : '')}
       action={access?.mode === 'demo' && <StatusBadge tone="info">Read-only demo</StatusBadge>}>
@@ -469,7 +627,7 @@ export function EvaluationPanel() {
     {metrics.status === 'error' && <ErrorState service="Model evaluation" message={metrics.message} retry={() => setRefresh(value => value + 1)} />}
     {data && (run ? <>
       <EvaluationSummary data={data} run={run} />
-      <EvaluationDiagnostics key={run.id} run={run} />
+      <EvaluationDiagnostics key={run.id} run={run} dailyScores={data.overall} />
       {productIds.length > 0 && <Panel title="Product evaluation" subtitle="Review model errors and the demand profile for an individual product.">
         <div className="planning-selectors"><label>Product <select value={product} onChange={event => setProduct(event.target.value)}>
           <option value="">Select a product</option>
@@ -478,5 +636,5 @@ export function EvaluationPanel() {
       </Panel>}
       {product && <ProductDiagnostics key={run.id + '/' + product} run={run} product={product} />}
     </> : <EmptyState title="No evaluation runs yet." description="Model comparisons and backtest scores appear after a completed evaluation run." />)}
-  </>
+  </div>
 }

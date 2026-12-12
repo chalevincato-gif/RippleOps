@@ -9,3 +9,5 @@ dist/
 /data/raw/
 /data/forecast/
 /data/forecast-verification.sqlite*
+/frontend/playwright-report/
+/frontend/test-results/

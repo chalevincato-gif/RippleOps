@@ -8,7 +8,7 @@ import { Icon, StatusBadge } from './ui'
 import { useApi } from './useApi'
 
 const pages = [
-  ['overview', 'Overview', 'Monitor revenue, orders and product performance across historical sales.'],
+  ['overview', 'Overview', 'Historical retail sales and product performance.'],
   ['sales', 'Sales analytics', 'Explore revenue, units sold and returns over time.'],
   ['forecast', 'Demand forecasting', 'Review observed demand and the 28-day outlook for each forecasted product.'],
   ['inventory', 'Inventory analysis', 'Use product demand to estimate reorder points and compare replenishment scenarios.'],
@@ -16,6 +16,12 @@ const pages = [
 ] as const
 
 type Page = (typeof pages)[number][0]
+
+const navigationGroups = [
+  { label: 'Performance', ids: ['overview', 'sales'] },
+  { label: 'Planning', ids: ['forecast', 'inventory'] },
+  { label: 'Diagnostics', ids: ['models'] },
+] as const
 
 function currentPage(): Page {
   return pages.find(([id]) => location.hash === '#' + id)?.[0] ?? 'overview'
@@ -68,6 +74,7 @@ export function App() {
   }, [])
 
   const [, title, description] = pages.find(([id]) => id === page) ?? pages[0]
+  const group = navigationGroups.find(({ ids }) => ids.some(id => id === page))
   const showDates = page === 'overview' || page === 'sales' || page === 'inventory'
   return (
     <div className="layout">
@@ -75,42 +82,50 @@ export function App() {
         event.preventDefault()
         document.getElementById('dashboard-content')?.focus()
       }}>Skip to content</a>
-      <aside className="sidebar">
-        <div className="sidebar-brand">
-          <a className="brand" href="#overview" onClick={() => setNavigationOpen(false)}>
-            <span className="mark"><Icon name="brand" size={23} /></span>RippleOps
-          </a>
-          <button type="button" className="nav-toggle" aria-label="Dashboard navigation"
-            aria-expanded={navigationOpen} aria-controls="dashboard-navigation"
-            onClick={() => setNavigationOpen(open => !open)}><Icon name="menu" /></button>
+      <header className="masthead">
+        <div className="masthead-inner">
+          <div className="masthead-brand">
+            <a className="brand" href="#overview" onClick={() => setNavigationOpen(false)}>
+              <span className="mark"><Icon name="brand" size={22} /></span>RippleOps
+            </a>
+            <button type="button" className="nav-toggle" aria-label="Dashboard navigation"
+              aria-expanded={navigationOpen} aria-controls="dashboard-navigation"
+              onClick={() => setNavigationOpen(open => !open)}><Icon name="menu" /></button>
+          </div>
+          <nav id="dashboard-navigation" className="masthead-nav" aria-label="Dashboard pages" data-open={navigationOpen}>
+            {navigationGroups.map(({ label, ids }) => <div className="navigation-group" key={label}>
+              <span>{label}</span>
+              {pages.filter(([id]) => ids.some(member => member === id)).map(([id, pageLabel]) => (
+                <a key={id} href={'#' + id} aria-current={page === id ? 'page' : undefined}
+                onClick={event => {
+                  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+                  if (navigationOpen) document.getElementById('dashboard-content')?.focus({ preventScroll: true })
+                  setNavigationOpen(false)
+                }}>{pageLabel}</a>
+              ))}
+            </div>)}
+          </nav>
+          <div className="masthead-status">
+            {capability.status === 'ready' && capability.data.mode === 'demo' && <StatusBadge tone="neutral">Read-only demo</StatusBadge>}
+            <div className="connection" role="status" data-online={health === 'Data connected'}>{health}</div>
+          </div>
         </div>
-        <nav id="dashboard-navigation" className="sidebar-nav" aria-label="Dashboard pages" data-open={navigationOpen}>
-          {pages.map(([id, label]) => (
-            <a key={id} href={'#' + id} aria-current={page === id ? 'page' : undefined}
-              onClick={() => setNavigationOpen(false)}><Icon name={id} />{label}</a>
-          ))}
-        </nav>
-        <div className="sidebar-footer">
-          <div className="connection" role="status" data-online={health === 'Data connected'}>{health}</div>
+      </header>
+      <main id="dashboard-content" tabIndex={-1}>
+        <div className="workspace-path" aria-label="Current workspace">
+          <span>{group?.label}</span><Icon name="chevron" size={12} /><span>{title}</span>
         </div>
-      </aside>
-      <div className="workspace">
-        <div className="workspace-bar">
-          <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={13} /><strong>{title}</strong></div>
-          {capability.status === 'ready' && capability.data.mode === 'demo' && <StatusBadge tone="info">Read-only demo</StatusBadge>}
-        </div>
-        <main id="dashboard-content" tabIndex={-1}>
-          <header className="page-header">
-            <div><h1>{title}</h1><p>{description}</p></div>
-            {showDates && <DateFilter range={range} change={setRange} />}
-          </header>
-          {page === 'overview' && <OverviewPanel range={range} />}
-          {page === 'sales' && <SalesPanel range={range} />}
-          {page === 'inventory' && <InventoryAnalysis range={range} />}
-          {page === 'forecast' && <ForecastPanel />}
-          {page === 'models' && <EvaluationPanel />}
-        </main>
-      </div>
+        <header className="page-header">
+          <h1>{title}</h1>
+          <p>{description}</p>
+        </header>
+        {showDates && <DateFilter range={range} change={setRange} />}
+        {page === 'overview' && <OverviewPanel range={range} />}
+        {page === 'sales' && <SalesPanel range={range} />}
+        {page === 'inventory' && <InventoryAnalysis range={range} />}
+        {page === 'forecast' && <ForecastPanel />}
+        {page === 'models' && <EvaluationPanel />}
+      </main>
     </div>
   )
 }
